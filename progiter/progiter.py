@@ -92,6 +92,7 @@ default_timer: Callable[[], float] = time.perf_counter
 
 # A measurment takes place at a given iteration and posixtime.
 Measurement = collections.namedtuple('Measurement', ['idx', 'time'])
+ProgressStatus = Literal['created', 'running', 'completed', 'closed', 'cancelled', 'failed']
 
 
 CLEAR_BEFORE = '\r'
@@ -196,9 +197,12 @@ class _TQDMCompat(object):
         tqdm api compatibility. redisplays message
         (can cause a message to print twice)
         """
+        if not self.enabled or self.finished:
+            return
         if not self.started:
             self.begin()
-        self.display_message()
+        else:
+            self.display_message()
 
     @property
     def pos(self) -> int:
@@ -261,9 +265,27 @@ class _TQDMCompat(object):
 
     def reset(self: Any, total: int | None = None) -> None:
         """
-        Resets the progress to the start optionally with a new length
+        Prepare a new run at the configured initial count.
+
+        Retain the current total unless a new total is supplied. Reset does
+        not rewind a consumed source iterator. An active iterator must first
+        be exhausted or closed.
         """
-        self.total = total
+        if self._iteration_active:
+            raise RuntimeError('Close or exhaust the active iterator before reset()')
+        if self.started and not self.finished:
+            self._finish('closed')
+        if total is not None:
+            self.total = total
+        self.freq = self._initial_freq
+        self.started = False
+        self.finished = False
+        self._status = 'created'
+        self._run_uses_iterable = False
+        self._source_exhausted = False
+        self._likely_homogeneous = None
+        self._cursor_at_newline = True
+        self._prev_msg_len = 0
         self._reset_internals()
 
     @property
@@ -462,9 +484,10 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
                 verbosity mode, which controls clearline, adjust, and enabled. The
                 following maps the value of `verbose` to its effect.
                 0: enabled=False,
-                1: enabled=True with clearline=True and adjust=True,
-                2: enabled=True with clearline=False and adjust=True,
-                3: enabled=True with clearline=False and adjust=False
+                1: clearline=True and adjust=True,
+                2: clearline=False and adjust=True,
+                3: clearline=False and adjust=False.
+                Explicit enabled=False and disable=True take precedence.
 
             homogeneous (bool | str):
                 Indicate if the iterable is likely to take a uniform or homogeneous
@@ -480,6 +503,8 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         """
         if desc is None:
             desc = ''
+        # An explicit disable must not be undone by a verbosity preset.
+        explicitly_disabled = not enabled
         if verbose is not None:
             if verbose <= 0:  # nocover
                 enabled = False
@@ -497,9 +522,10 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         if kwargs:
             stream = kwargs.pop('file', stream)
             enabled = not kwargs.pop('disable', not enabled)
-            if kwargs.get('miniters', None) is not None:
+            miniters = kwargs.pop('miniters', None)
+            if miniters is not None and miniters != 0:
                 adjust = False
-            freq = kwargs.pop('miniters', freq)
+                freq = miniters
 
             kwargs.pop('position', None)  # API compatibility does nothing
             kwargs.pop('dynamic_ncols', None)  # API compatibility does nothing
@@ -516,6 +542,9 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
             raise ValueError('ProgIter given unknown kwargs {}'.format(kwargs))
         # ----------------------------
 
+        enabled = enabled and not explicitly_disabled and (verbose is None or verbose > 0)
+        if not isinstance(freq, int) or freq < 1:
+            raise ValueError('freq (or miniters) must be a positive integer')
         if stream is None:
             stream = sys.stdout
 
@@ -524,6 +553,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         self.desc = desc
         self.total = total
         self.freq = freq
+        self._initial_freq = freq
         self.initial = initial
         self.enabled = enabled
         self.adjust = adjust
@@ -542,6 +572,10 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         self._extra_fn: Callable[[], Any] | None = None
         self.started = False
         self.finished = False
+        self._status: ProgressStatus = 'created'
+        self._iteration_active = False
+        self._run_uses_iterable = False
+        self._source_exhausted = False
 
         if timer is None:
             timer = default_timer
@@ -572,7 +606,11 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         Returns:
             Iterable
         """
+        if self._iteration_active:
+            raise RuntimeError('Cannot replace an active ProgIter iterable')
         self.iterable = iterable
+        if self.total is None:
+            self.total = _infer_length(iterable)
         return iter(self)
 
     def __enter__(self) -> ProgIter:
@@ -599,11 +637,12 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         Returns:
             bool | None
         """
-        if ex_traceback is not None:  # nocover
+        if ex_type is not None:
+            if ex_value is not None:
+                self._finish_after_exception(ex_value)
             return False
-        else:
-            self.end()
-            return None
+        self.end()
+        return None
 
     def __iter__(self) -> Iterator[Any]:
         """
@@ -614,6 +653,11 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
             return iter(self.iterable)
         else:
             return self._iterate()
+
+    @property
+    def status(self) -> ProgressStatus:
+        """Observed task outcome; disabled iteration does not track lifecycle."""
+        return self._status
 
     def set_extra(self, extra: str | Callable[[], Any]) -> None:
         """
@@ -656,6 +700,12 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
 
         # Track the last time we displayed a message
         self._display_measurement = Measurement(-1, -1)
+        self._display_template_key: tuple[Any, ...] | None = None
+        self._display_eta: float | None = None
+        self._display_elapsed = 0.0
+        self._start_time = 0.0
+        self._start_idx = self.initial
+        self._measurements: collections.deque[Measurement] = collections.deque()
 
         # Track the most recent iteration/time a measurement was made
         self._curr_measurement = Measurement(self.initial, 0)
@@ -680,7 +730,9 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         """
         Initializes information used to measure progress
 
-        This only needs to be used if this ProgIter is not wrapping an iterable.
+        Optional in manual and iterable modes; the first update or iteration
+        starts a run lazily. Repeated calls while running do nothing. After a
+        run has finished, call reset() before beginning another run.
         Does nothing if this ProgIter is disabled.
 
         Returns:
@@ -689,9 +741,15 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         """
         if not self.enabled:
             return self
+        if self.finished:
+            raise RuntimeError('ProgIter has finished; call reset() before reuse')
+        if self.started:
+            return self
 
-        self._reset_internals()
-
+        if self.total is None:
+            self.total = _infer_length(self.iterable)
+        self._start_idx = self._iter_idx
+        self._next_measure_idx = self._iter_idx + self.freq
         # Time progress was initialized
         self._start_time = self._timer()
         # Last time measures were updated
@@ -710,10 +768,14 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         # self._cursor_at_newline = True
         self._cursor_at_newline = not self.clearline
         self.started = True
-        self.finished = False
+        self._status = 'running'
 
-        self._tryflush()
-        self.display_message()
+        try:
+            self._tryflush()
+            self.display_message()
+        except BaseException as error:
+            self._finish_after_exception(error)
+            raise
 
         # The start message isn't very helpful.
         # If we enable this we could force the first iteration.
@@ -721,63 +783,118 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         return self
 
     def end(self) -> None:
-        """
-        Signals that iteration has ended and displays the final message.
+        """Close a run; an incomplete manual or unexhausted iterable is closed.
 
-        This only needs to be used if this ProgIter is not wrapping an
-        iterable.  Does nothing if this ProgIter object is disabled or has
-        already finished.
+        Manual work with no declared total completes on explicit end. An
+        iterable completes only when its source is observed to be exhausted.
+        This method and close() are idempotent.
         """
         if not self.enabled or self.finished:
             return
-        # Write the final progress line if it was not written in the loop
-        if self._iter_idx != self._display_measurement.idx:
-            self._measure_time()
-            self._est_seconds_left = 0.0
-            self.display_message()
-        self.ensure_newline()
-        self._cursor_at_newline = True
+        total = self.total
+        complete = self._source_exhausted or (
+            self.started and not self._run_uses_iterable and
+            (total is None or total < 0 or self._iter_idx >= total))
+        self._finish('completed' if complete else 'closed')
+
+    def _finish_after_exception(self, error: BaseException) -> None:
+        status: ProgressStatus
+        if isinstance(error, GeneratorExit):
+            status = 'closed'
+        elif isinstance(error, KeyboardInterrupt):
+            status = 'cancelled'
+        else:
+            status = 'failed'
+        try:
+            self._finish(status)
+        except BaseException as cleanup_error:
+            # Cleanup must not replace the original application exception.
+            if hasattr(error, 'add_note'):
+                error.add_note('ProgIter cleanup failed: {!r}'.format(cleanup_error))
+
+    def _finish(self, status: ProgressStatus) -> None:
+        if not self.enabled or self.finished:
+            return
         self.finished = True
+        self._status = status
+        if not self.started:
+            return
+        try:
+            # Preserve the legacy successful output format. Other outcomes
+            # always need a final line, even if the count has not changed.
+            if self._curr_measurement.idx != self._iter_idx:
+                self._measure_time()
+            else:
+                # Elapsed time includes time spent after the last count update.
+                # Do not replace the last observed rate with a zero-count sample.
+                self._total_seconds = self._timer() - self._start_time
+            self._update_eta()
+            elapsed_changed = (self._total_seconds != self._display_elapsed if self._microseconds
+                               else int(self._total_seconds) != int(self._display_elapsed))
+            if (status != 'completed' or
+                    self._iter_idx != self._display_measurement.idx or
+                    self._display_template_key != self._message_template_key() or
+                    (self.show_times and self.show_eta and self._display_eta != self._est_seconds_left) or
+                    (self.show_times and self.show_total and elapsed_changed)):
+                self.display_message()
+        finally:
+            self.ensure_newline()
 
     def _iterate(self) -> Iterator[Any]:
-        """ iterates with progress """
-        if not self.started:
-            self.begin()
-        # Wrap input sequence in a generator
-        gen = enumerate(self.iterable, start=self.initial + 1)
-        # Iterating is performance sensitive, so separate both cases - where
-        # 'freq' is used and checks can be fast, and where 'adjust' is used and
-        # checks need more calculation. This is worth duplicating code for.
+        """Count items at yield; finalize on observed exhaustion or closure."""
+        if self._iteration_active:
+            raise RuntimeError('ProgIter already has an active iterator')
+        if self.finished:
+            raise RuntimeError('ProgIter has finished; call reset() before reuse')
+        self._iteration_active = True
+        self._run_uses_iterable = True
+        try:
+            if not self.started:
+                self.begin()
+            if self.finished:
+                return
+            gen = iter(self.iterable)
+            # Keep distinct fast and slow loops; no extra wrapper generator on
+            # the hot path. A manual step is additive to the yielded count.
+            if self.adjust:
+                homogeneous: Any = self.homogeneous
+                if homogeneous == 'auto':
+                    yield from self._homogeneous_check(gen)
+                    if self.finished:
+                        return
+                    homogeneous = self._likely_homogeneous
 
-        if self.adjust:
-            homogeneous: Any = self.homogeneous
-            if homogeneous == 'auto':
-                yield from self._homogeneous_check(gen)
-                homogeneous = self._likely_homogeneous
+                if not homogeneous:
+                    for item in gen:
+                        self._iter_idx += 1
+                        yield item
+                        if self.finished:
+                            return
+                        self._slow_path_step_body()
+            else:
+                homogeneous = True
 
             if homogeneous:
-                use_fast_path = True
-            else:
-                use_fast_path = False
-                # Slow path where we do checks every iteration.
-                for self._iter_idx, item in gen:
+                for item in gen:
+                    self._iter_idx += 1
                     yield item
-                    self._slow_path_step_body()
+                    if self.finished:
+                        return
+                    if self._force_next_display or self._iter_idx >= self._next_measure_idx:
+                        self._measure_time()
+                        if self._force_next_display or self._display_timedelta >= self.time_thresh:
+                            self.display_message()
+        except BaseException as error:
+            self._finish_after_exception(error)
+            raise
         else:
-            use_fast_path = True
+            self._source_exhausted = True
+            # Preserve end() as the successful-exhaustion extension point.
+            self.end()
+        finally:
+            self._iteration_active = False
 
-        if use_fast_path:
-            # In the fast path we only check the time every `freq` iterations.
-            for self._iter_idx, item in gen:
-                yield item
-                if self._force_next_display or self._iter_idx >= self._next_measure_idx:
-                    self._measure_time()
-                    if self._force_next_display or (self._display_timedelta >= self.time_thresh):
-                        self.display_message()
-
-        self.end()
-
-    def _homogeneous_check(self, gen: Iterable[tuple[int, Any]]) -> Iterator[Any]:
+    def _homogeneous_check(self, gen: Iterable[Any]) -> Iterator[Any]:
         # NOTE: We could have a more complex heuristic with negligable
         # overhead and more robustness that checks every n iterations
         # that such that the time call overhead would be negligable.
@@ -796,8 +913,11 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         overhead_threshold = 50e-9 * 10_000
 
         slowest = 0.0
-        for self._iter_idx, item in islice(gen, num_initial_steps):
+        for item in islice(gen, num_initial_steps):
+            self._iter_idx += 1
             yield item
+            if self.finished:
+                return
             self._slow_path_step_body()
             slowest = max(slowest, self._measure_timedelta)
 
@@ -822,7 +942,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         Example:
             >>> n = 3
             >>> prog = ProgIter(desc='manual', total=n, verbose=3)
-            >>> # Need to manually begin and end in this mode
+            >>> # begin is optional; update/step starts the task lazily
             >>> prog.begin()
             >>> for _ in range(n):
             ...     prog.step()
@@ -838,6 +958,8 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         if not self.enabled:
             return
 
+        if not self.started or self.finished:
+            self.begin()
         self._iter_idx += inc
         self._slow_path_step_body(force=force)
 
@@ -883,7 +1005,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         # Estimate rate of progress
         if self.eta_window is None or self.eta_window <= 0:
             elapsed = self._total_seconds
-            completed = self._curr_measurement.idx - self.initial
+            completed = self._curr_measurement.idx - self._start_idx
         else:
             # Smooth out rate with a window
             oldest_idx, oldest_time = self._measurements[0]
@@ -896,14 +1018,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         else:
             self._iters_per_second = 0.0
 
-        if self.total is not None:
-            # Estimate time remaining if total is given
-            iters_left = self.total - self._curr_measurement.idx
-            if self._iters_per_second:
-                est_eta = iters_left / self._iters_per_second
-            else:
-                est_eta = None
-            self._est_seconds_left = est_eta
+        self._update_eta()
 
         # Adjust frequency to stay within time_thresh
         if self.adjust and (self._measure_timedelta < self.time_thresh or
@@ -913,8 +1028,26 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         # Mark when our next measurement should be in "fast mode"
         self._next_measure_idx = self._iter_idx + self.freq
 
+    def _update_eta(self) -> None:
+        total = self.total
+        remaining = None if total is None or total < 0 else total - self._iter_idx
+        if self._status in {'closed', 'cancelled', 'failed'} or remaining is None:
+            self._est_seconds_left = None
+        elif remaining <= 0:
+            self._est_seconds_left = 0.0
+        elif self.finished or self._iters_per_second <= 0:
+            self._est_seconds_left = None
+        else:
+            self._est_seconds_left = remaining / self._iters_per_second
+
+    def _message_template_key(self) -> tuple[Any, ...]:
+        return (self.total, self.chunksize, self.clearline, self.show_percent,
+                self.show_times, self.show_rate, self.show_eta,
+                self.show_total, self.show_wall)
+
     def _update_message_template(self) -> None:
         self._msg_fmtstr = self._build_message_template()
+        self._msg_template_key = self._message_template_key()
 
     def _build_message_template(self) -> tuple[str, str, str]:
         """
@@ -1032,6 +1165,9 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
             ' 1.00% of 10x100... '
         """
         from datetime import timedelta
+        if self._msg_template_key != self._message_template_key():
+            self._update_message_template()
+        self._update_eta()
         if self._est_seconds_left is None:
             eta = '?'
         else:
@@ -1055,7 +1191,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
 
         fmtkw = {
             'desc': self.desc,
-            'iter_idx': self._curr_measurement.idx,
+            'iter_idx': self._iter_idx,
             'eta': eta,
             'total': total,
             'wall': time.strftime('%Y-%m-%d %H:%M ') + time.tzname[0] if self.show_wall else None,
@@ -1066,17 +1202,19 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         # similar to tqdm.format_meter
         if self.chunksize and self.total:
             fmtkw.update({
-                'percent': self._curr_measurement.idx / self.total * 100,
+                'percent': self._iter_idx / self.total * 100,
                 'rate': self._iters_per_second * self.chunksize,
                 'rate_format': '4.2f' if self._iters_per_second * self.chunksize > .001 else 'g',
             })
         else:
             fmtkw.update({
-                'percent': self._curr_measurement.idx / self.total * 100 if self.total is not None and self.total > 0 else 0,
+                'percent': self._iter_idx / self.total * 100 if self.total is not None and self.total > 0 else 0,
                 'rate': self._iters_per_second,
                 'rate_format': '4.2f' if self._iters_per_second > .001 else 'g',
             })
         msg = fmtstr.format(**fmtkw)
+        if self._status in {'closed', 'cancelled', 'failed'}:
+            msg = msg.rstrip() + ' [' + self._status + ']'
 
         return before, msg, after
 
@@ -1111,7 +1249,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
             safe message
              100.00% 3/3...
         """
-        if not self._cursor_at_newline:
+        if self.enabled and not self._cursor_at_newline:
             self._write(AT_END)
             self._prev_msg_len = 0
             self._cursor_at_newline = True
@@ -1120,6 +1258,12 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         """
         Writes current progress to the output stream
         """
+        if not self.enabled:
+            return
+        if not self.started:
+            if not self.finished:
+                self.begin()
+            return
         # When we make a display, ensure need to have a recent time measurement
         if self._curr_measurement.idx != self._iter_idx:
             self._measure_time()
@@ -1135,6 +1279,9 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         self._tryflush()
         self._cursor_at_newline = not self.clearline
         self._display_measurement = self._curr_measurement
+        self._display_template_key = self._msg_template_key
+        self._display_eta = self._est_seconds_left
+        self._display_elapsed = self._total_seconds
         self._display_timedelta = 0
         self._force_next_display = False
 

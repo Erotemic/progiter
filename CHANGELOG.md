@@ -4,6 +4,18 @@ We are currently working on porting this changelog to the specifications in
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased - ProgIter 3 development]
+
+### Changed
+* Plain ProgIter has explicit observed lifecycle status and lazy manual start.
+  Repeated begin/close calls during the appropriate lifecycle are idempotent;
+  reuse after termination requires reset(). Partial closure and observed
+  failures no longer masquerade as completion. Disabled iteration remains a
+  pass-through. See `docs/planning/progiter_3_lifecycle.md` for the contract and
+  intentional compatibility changes.
+* Dynamic totals and changes to plain rendering options no longer leave stale
+  message templates. Positive verbosity no longer overrides explicit disable.
+
 ## [Version: 2.1.0] - 
 
 ### Added

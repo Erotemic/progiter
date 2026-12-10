@@ -71,7 +71,7 @@ import weakref
 from types import TracebackType
 from typing import Any, Iterable, Iterator, Type
 
-from progiter.progiter import ProgIter
+from progiter.progiter import ProgIter, ProgressStatus
 
 
 __all__ = ['ProgressManager']
@@ -299,9 +299,9 @@ class ManagedProgIter(ProgIter):
                 ...
         super().update(n=n)
 
-    def end(self) -> Any:
+    def _finish(self, status: ProgressStatus) -> None:
         try:
-            ret = super().end()
+            super()._finish(status)
         finally:
             manager = getattr(self, 'manager', None)
             if manager is not None:
@@ -311,7 +311,6 @@ class ManagedProgIter(ProgIter):
                     ...
                 except AttributeError:
                     ...
-        return ret
 
     def display_message(self) -> None:
         super().display_message()

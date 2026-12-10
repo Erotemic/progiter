@@ -3,9 +3,7 @@ pytest tests/test_progiter.py
 """
 import sys
 from io import StringIO
-
-from xdoctest.utils import CaptureStdout
-from xdoctest.utils import strip_ansi
+from contextlib import redirect_stdout
 
 import itertools as it
 from progiter import ProgIter
@@ -191,10 +189,6 @@ def test_progiter_offset_10():
     file.seek(0)
     want = ['50.00% 10/20...', '75.00% 15/20...', '100.00% 20/20...']
     got = [line.strip() for line in file.readlines()]
-    if sys.platform.startswith('win32'):  # nocover
-        # on windows \r seems to be mixed up with ansi sequences
-        from xdoctest.utils import strip_ansi
-        got = [strip_ansi(line).strip() for line in got]
     assert got == want
 
 
@@ -211,10 +205,6 @@ def test_progiter_offset_0():
     file.seek(0)
     want = ['0.00%  0/20...', '25.00%  5/20...', '50.00% 10/20...']
     got = [line.strip() for line in file.readlines()]
-    if sys.platform.startswith('win32'):  # nocover
-        # on windows \r seems to be mixed up with ansi sequences
-        from xdoctest.utils import strip_ansi
-        got = [strip_ansi(line).strip() for line in got]
     assert got == want
 
 
@@ -242,7 +232,7 @@ def test_initial():
     file = StringIO()
     prog = ProgIter(initial=9001, file=file, show_times=False, clearline=False)
     message = prog.format_message_parts()[1]
-    assert strip_ansi(message) == ' 9001/?... '
+    assert message == ' 9001/?... '
 
 
 def test_clearline():
@@ -256,13 +246,13 @@ def test_clearline():
     prog = ProgIter(file=file, show_times=False, clearline=False)
     before, message, after = prog.format_message_parts()
     assert before == ''
-    assert strip_ansi(message).strip(' ') == '0/?...'
+    assert message.strip(' ') == '0/?...'
     # Clearline=True version should carrage return at the begining and have no
     # newline at the end.
     prog = ProgIter(file=file, show_times=False, clearline=True)
     before, message, after = prog.format_message_parts()
     assert before == '\r'
-    assert strip_ansi(message).strip(' ') == '0/?...'
+    assert message.strip(' ') == '0/?...'
 
 
 def test_disabled():
@@ -325,49 +315,49 @@ def test_tqdm_compatibility():
     for _ in prog:
         pass
 
-    with CaptureStdout() as cap:
+    with redirect_stdout(StringIO()) as cap:
         ProgIter.write('foo')
-    assert cap.text.strip() == 'foo'
+    assert cap.getvalue().strip() == 'foo'
 
-    with CaptureStdout() as cap:
+    with redirect_stdout(StringIO()) as cap:
         prog = ProgIter(show_times=False)
         prog.set_description('new desc', refresh=False)
         prog.begin()
         prog.refresh()
         prog.close()
     assert prog.label == 'new desc'
-    assert 'new desc' in cap.text.strip()
+    assert 'new desc' in cap.getvalue().strip()
 
-    with CaptureStdout() as cap:
+    with redirect_stdout(StringIO()) as cap:
         prog = ProgIter(show_times=False)
         prog.set_description('new desc', refresh=True)
         prog.close()
     assert prog.label == 'new desc'
-    assert 'new desc' in cap.text.strip()
+    assert 'new desc' in cap.getvalue().strip()
 
-    with CaptureStdout() as cap:
+    with redirect_stdout(StringIO()) as cap:
         prog = ProgIter(show_times=False)
         prog.set_description_str('new desc')
         prog.begin()
         prog.refresh()
         prog.close()
     assert prog.label == 'new desc'
-    assert 'new desc' in cap.text.strip()
+    assert 'new desc' in cap.getvalue().strip()
 
-    with CaptureStdout() as cap:
+    with redirect_stdout(StringIO()) as cap:
         prog = ProgIter(show_times=False)
         prog.set_postfix({'foo': 'bar'}, baz='biz', x=object(), y=2)
         prog.begin()
     assert prog.length is None
-    assert 'foo=bar' in cap.text.strip()
-    assert 'baz=biz' in cap.text.strip()
-    assert 'y=2' in cap.text.strip()
-    assert 'x=<object' in cap.text.strip()
+    assert 'foo=bar' in cap.getvalue().strip()
+    assert 'baz=biz' in cap.getvalue().strip()
+    assert 'y=2' in cap.getvalue().strip()
+    assert 'x=<object' in cap.getvalue().strip()
 
-    with CaptureStdout() as cap:
+    with redirect_stdout(StringIO()) as cap:
         prog = ProgIter(show_times=False)
         prog.set_postfix_str('bar baz', refresh=False)
-    assert 'bar baz' not in cap.text.strip()
+    assert 'bar baz' not in cap.getvalue().strip()
 
 
 class IntObject:
