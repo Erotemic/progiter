@@ -132,7 +132,7 @@ def parse_version(fpath):
         def visit_Assign(self, node):
             for target in node.targets:
                 if getattr(target, 'id', None) == '__version__':
-                    self.version = node.value.s
+                    self.version = node.value.value
 
     visitor = VersionVisitor()
     visitor.visit(pt)
@@ -236,6 +236,7 @@ intersphinx_mapping = {
     'xdoctest': ('https://xdoctest.readthedocs.io/en/latest/', None),
     'networkx': ('https://networkx.org/documentation/stable/', None),
     'scriptconfig': ('https://scriptconfig.readthedocs.io/en/latest/', None),
+    'kwconf': ('https://kwconf.readthedocs.io/en/latest/', None),
     'rich': ('https://rich.readthedocs.io/en/latest/', None),
     'numpy': ('https://numpy.org/doc/stable/', None),
     'sympy': ('https://docs.sympy.org/latest/', None),
@@ -413,20 +414,19 @@ texinfo_documents = [
 
 
 # -- Extension configuration -------------------------------------------------
+import os
+import time
+from typing import Any, List  # NOQA
+
 from sphinx.domains.python import PythonDomain  # NOQA
 
 # from sphinx.application import Sphinx  # NOQA
-from typing import Any, List  # NOQA
 
 
-# HACK TO PREVENT EXCESSIVE TIME.
-# TODO: FIXME FOR REAL
-MAX_TIME_MINUTES = None
-if MAX_TIME_MINUTES:
-    import ubelt  # NOQA
-
-    TIMER = ubelt.Timer()
-    TIMER.tic()
+# Optional limit for documentation image rendering time (disabled by default).
+_time_limit_setting = os.environ.get('XCOOKIE_DOC_MAX_TIME_MINUTES')
+MAX_TIME_MINUTES = float(_time_limit_setting) if _time_limit_setting else None
+_TIMER_START = time.monotonic()
 
 
 class PatchedPythonDomain(PythonDomain):
@@ -681,7 +681,10 @@ class GoogleStyleDocstringProcessor:
 
         render_doc_images = 0
 
-        if MAX_TIME_MINUTES and TIMER.toc() > (60 * MAX_TIME_MINUTES):
+        if (
+            MAX_TIME_MINUTES
+            and time.monotonic() - _TIMER_START > 60 * MAX_TIME_MINUTES
+        ):
             render_doc_images = False  # FIXME too slow on RTD
 
         if render_doc_images:
@@ -691,17 +694,17 @@ class GoogleStyleDocstringProcessor:
                 # xdev.embed()
                 create_doctest_figure(app, obj, name, lines)
 
-        FIX_EXAMPLE_FORMATTING = 1
+        FIX_EXAMPLE_FORMATTING = True
         if FIX_EXAMPLE_FORMATTING:
             for idx, line in enumerate(lines):
                 if line == 'Example:':
                     lines[idx] = '**Example:**'
                     lines.insert(idx + 1, '')
 
-        REFORMAT_SECTIONS = 0
+        REFORMAT_SECTIONS = False
         if REFORMAT_SECTIONS:
-            REFORMAT_RETURNS = 0
-            REFORMAT_PARAMS = 0
+            REFORMAT_RETURNS = False
+            REFORMAT_PARAMS = False
 
             docstr = SphinxDocstring(lines)
 

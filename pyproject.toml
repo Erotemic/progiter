@@ -1,12 +1,14 @@
 [build-system]
-build-backend = "setuptools.build_meta"
+build-backend = "_progiter_build_backend"
+backend-path = ["native"]
 requires = [
-  "setuptools>=77",
+  "setuptools>=77,<83",
 ]
 
 [project]
 name = "progiter"
 description = "A single-threaded alternative to tqdm."
+readme = "README.rst"
 license = "Apache-2.0"
 license-files = [
   "LICENSE",
@@ -24,34 +26,44 @@ classifiers = [
   "Topic :: Software Development :: Libraries :: Python Modules",
   "Topic :: Utilities",
 ]
-dynamic = [
-  "dependencies",
-  "optional-dependencies",
-  "version",
-]
+dynamic = ["version"]
+dependencies = []
 urls.Homepage = "https://github.com/Erotemic/progiter"
+
+[project.optional-dependencies]
+docs = [
+  "sphinx>=5.0.1",
+  "sphinx-autobuild>=2021.3.14",
+  "sphinx_rtd_theme>=1.0.0",
+  "sphinxcontrib-napoleon>=0.7",
+  "sphinx-autoapi>=1.8.4",
+  "Pygments>=2.9.0",
+  "myst_parser>=0.18.0",
+  "sphinx-reredirects>=0.0.1",
+]
+optional = [
+  "rich>=12.3.0",
+]
+tests = [
+  "xdoctest>=1.1.0",
+  "pytest>=6.2.5; python_version >= \"3.10.0\"",
+  "pytest>=4.6.0; python_version < \"3.10.0\" and python_version >= \"3.7.0\"",
+  "pytest>=4.6.0; python_version < \"3.7.0\" and python_version >= \"3.6.0\"",
+  "pytest<=6.1.2,>=4.6.0; python_version < \"3.6.0\" and python_version >= \"3.5.0\"",
+  "pytest<=4.6.11,>=4.6.0; python_version < \"3.5.0\" and python_version >= \"3.4.0\"",
+  "pytest<=4.6.11,>=4.6.0; python_version < \"2.8.0\" and python_version >= \"2.7.0\"",
+  "pytest-cov>=3.0.0; python_version >= \"3.6.0\"",
+  "pytest-cov>=2.9.0; python_version < \"3.6.0\" and python_version >= \"3.5.0\"",
+  "pytest-cov>=2.8.1; python_version < \"3.5.0\" and python_version >= \"3.4.0\"",
+  "pytest-cov>=2.8.1; python_version < \"2.8.0\" and python_version >= \"2.7.0\"",
+  "typing>=3.7.4; python_version <= \"3.4\"",
+]
 
 [tool.setuptools]
 include-package-data = true
 # The optional extension is supplied by build_ext, never as source package
 # data (including stale egg-info manifests from an in-place build).
 exclude-package-data.progiter = ["_native*.so", "_native*.pyd", "_native_licenses/*", "_native_licenses/**/*"]
-dynamic.dependencies.file = [
-  "requirements/runtime.txt",
-]
-dynamic.optional-dependencies.docs.file = [
-  "requirements/docs.txt",
-]
-dynamic.optional-dependencies.optional.file = [
-  "requirements/optional.txt",
-]
-dynamic.optional-dependencies.tests.file = [
-  "requirements/tests.txt",
-]
-dynamic.readme.file = [
-  "README.rst",
-]
-dynamic.readme.content-type = "text/x-rst"
 dynamic.version.attr = "progiter.__version__"
 package-data.progiter = [
   "quickstart.rst",
@@ -75,7 +87,7 @@ exclude-newer = "2026-06-22"
 ignore_missing_imports = true
 
 [tool.pytest]
-ini_options.addopts = "-p no:doctest --xdoctest --xdoctest-style=google --ignore-glob=setup.py --ignore-glob=dev --ignore-glob=docs"
+ini_options.addopts = "-p no:doctest --xdoctest --xdoctest-style=google --ignore-glob=dev --ignore-glob=docs"
 ini_options.norecursedirs = ".git ignore build __pycache__ dev _skbuild docs"
 ini_options.filterwarnings = [
   "default",
@@ -103,7 +115,6 @@ report.exclude_lines = [
   "verbose = .*",
 ]
 report.omit = [
-  "*/setup.py",
   "progiter/__main__.py",
 ]
 
@@ -130,4 +141,48 @@ license = "Apache 2"
 dev_status = "stable"
 url = "https://github.com/Erotemic/progiter"
 use_setup_py = false
-use_pyproject_requirements = false
+use_pyproject_requirements = true
+
+# Xcookie owns tests.yml, release.yml, and checks.yml. Native qualification is
+# an independent check, not a publishable release artifact. Keep purepy until
+# portable Rust wheels have been qualified.
+[tool.xcookie.ci_source_checks.c-linux]
+name = "C ABI3 reference (Linux)"
+python_version = "3.10"
+runner = "ubuntu-latest"
+setup_commands = ["python -m pip install 'setuptools>=77,<83' uv abi3audit"]
+commands = ["python dev/ci/qualify_native.py --implementation c --output-dir wheelhouse/qualification/c-linux --versions 3.10 3.11 3.12 3.13 3.14"]
+artifact_paths = ["wheelhouse/qualification/c-linux/native/*.whl", "wheelhouse/qualification/c-linux/abi3.json", "wheelhouse/qualification/c-linux/parity-*.txt"]
+
+[tool.xcookie.ci_source_checks.c-macos]
+name = "C ABI3 reference (macOS)"
+python_version = "3.10"
+runner = "macos-latest"
+setup_commands = ["python -m pip install 'setuptools>=77,<83' uv abi3audit"]
+commands = ["python dev/ci/qualify_native.py --implementation c --output-dir wheelhouse/qualification/c-macos --versions 3.10 3.11 3.12 3.13 3.14"]
+artifact_paths = ["wheelhouse/qualification/c-macos/native/*.whl", "wheelhouse/qualification/c-macos/abi3.json", "wheelhouse/qualification/c-macos/parity-*.txt"]
+
+[tool.xcookie.ci_source_checks.c-windows]
+name = "C ABI3 reference (Windows)"
+python_version = "3.10"
+runner = "windows-latest"
+setup_commands = ["python -m pip install 'setuptools>=77,<83' uv abi3audit"]
+commands = ["python dev/ci/qualify_native.py --implementation c --output-dir wheelhouse/qualification/c-windows --versions 3.10 3.11 3.12 3.13 3.14"]
+artifact_paths = ["wheelhouse/qualification/c-windows/native/*.whl", "wheelhouse/qualification/c-windows/abi3.json", "wheelhouse/qualification/c-windows/parity-*.txt"]
+
+[tool.xcookie.ci_source_checks.rust-linux]
+name = "Rust no_std ABI3 (Linux)"
+python_version = "3.10"
+runner = "ubuntu-latest"
+setup_commands = ["rustup toolchain install 1.100.0 --profile minimal", "rustc -Vv", "python -m pip install 'setuptools>=77,<83' uv abi3audit"]
+commands = ["python dev/ci/qualify_native.py --implementation rust --output-dir wheelhouse/qualification/rust-linux --versions 3.10 3.11 3.12 3.13 3.14"]
+env = { RUSTUP_TOOLCHAIN = "1.100.0" }
+artifact_paths = ["wheelhouse/qualification/rust-linux/native/*.whl", "wheelhouse/qualification/rust-linux/abi3.json", "wheelhouse/qualification/rust-linux/parity-*.txt"]
+
+[tool.xcookie.ci_source_checks.packaging]
+name = "PEP 517 packaging and dirty-build regression"
+python_version = "3.13"
+runner = "ubuntu-latest"
+setup_commands = ["python -m pip install 'setuptools>=77,<83' uv abi3audit pytest rich", "rustup toolchain install 1.100.0 --profile minimal"]
+commands = ["python -m pytest -q -o addopts='' tests/test_abi3.py tests/test_native_rust_build.py tests/test_pyproject_build.py"]
+env = { RUSTUP_TOOLCHAIN = "1.100.0", PROGITER_TEST_WHEEL_BUILD = "1", PROGITER_TEST_RUST_BUILD = "1" }

@@ -236,7 +236,7 @@ def test_benchmark_preflight_missing_binary(tmp_path):
                             text=True, timeout=30)
     assert result.returncode == 2
     assert 'native preflight failed' in result.stderr
-    assert 'build_ext --inplace --force' in result.stderr
+    assert 'native/build_inplace.py --implementation c' in result.stderr
     assert 'ModuleNotFoundError' in result.stderr
 
 

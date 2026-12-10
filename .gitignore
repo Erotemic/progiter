@@ -105,3 +105,8 @@ venv.bak/
 
 # IDE project settings
 .idea/*
+
+# Local native qualification artifacts
+wheelhouse/
+*.tar.gz
+git-of-theseus

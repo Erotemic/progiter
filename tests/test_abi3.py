@@ -89,7 +89,7 @@ def test_dirty_wheel_builds(tmp_path, native):
     root = Path(__file__).resolve().parents[1]
     source = tmp_path / 'source'
     source.mkdir()
-    for name in ('setup.py', 'pyproject.toml', 'README.rst', 'LICENSE', 'MANIFEST.in'):
+    for name in ('pyproject.toml', 'README.rst', 'LICENSE', 'MANIFEST.in'):
         shutil.copy2(root / name, source / name)
     for name in ('progiter', 'requirements', 'native'):
         shutil.copytree(root / name, source / name, ignore=shutil.ignore_patterns(
@@ -122,8 +122,11 @@ def test_dirty_wheel_builds(tmp_path, native):
             (notices / 'build-provenance.json').write_bytes(stale_payload)
         dist = tmp_path / ('wheel-' + str(i))
         env = dict(os.environ, PROGITER_BUILD_NATIVE=str(int(with_native)))
-        command = [sys.executable, 'setup.py', 'build', '--build-lib', str(shared_lib),
-                   'bdist_wheel', '--bdist-dir', str(stage), '--dist-dir', str(dist)]
+        command = [sys.executable, '-c',
+                   'import sys; sys.path.insert(0, "native"); import _progiter_build_backend as b; '
+                   'b.build_wheel(sys.argv[1], {"--global-option": ["build", "--build-lib", sys.argv[2]], '
+                   '"--build-option": ["--bdist-dir", sys.argv[3]]})',
+                   str(dist), str(shared_lib), str(stage)]
         subprocess.run(command, cwd=source, env=env, check=True, capture_output=True)
         wheel, = dist.glob('*.whl')
         args = [sys.executable, str(checker), str(wheel)]
@@ -140,7 +143,9 @@ def test_dirty_wheel_builds(tmp_path, native):
         for name in stale_names:
             assert (source / 'progiter' / name).read_bytes() == stale_payload
     dist = tmp_path / 'sdist'
-    subprocess.run([sys.executable, 'setup.py', 'sdist', '--dist-dir', str(dist)],
+    subprocess.run([sys.executable, '-c',
+                    'import sys; sys.path.insert(0, "native"); import _progiter_build_backend as b; b.build_sdist(sys.argv[1])',
+                    str(dist)],
                    cwd=source, env=dict(os.environ, PROGITER_BUILD_NATIVE='0'),
                    check=True, capture_output=True)
     archive, = dist.glob('*.tar.gz')
@@ -148,5 +153,7 @@ def test_dirty_wheel_builds(tmp_path, native):
         names = tar.getnames()
         assert any(name.endswith('/progiter/_native_src/kernel.c') for name in names)
         assert any(name.endswith('/native/rust/Cargo.lock') for name in names)
+        assert any(name.endswith('/native/_progiter_build_backend.py') for name in names)
+        assert not any(name.endswith('/setup.py') for name in names)
         assert any(name.endswith('/native/rust/src/raw.rs') for name in names)
         assert not any(name.endswith(('.so', '.pyd')) or '/_native_licenses/' in name for name in names)

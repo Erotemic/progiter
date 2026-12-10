@@ -6,6 +6,16 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased - ProgIter 3 development]
 
+### Pyproject-only build and Xcookie qualification (M10e)
+* Remove the root setup.py. Move dependency and extra declarations into
+  PEP 621 without changing their contents. Use a PEP 517 in-tree backend,
+  explicit `-C native=rust/c/none` selection, and a wheel-based in-place helper.
+  Preserve the universal sdist, pure default, strict ABI3 staging checks, and
+  legacy environment aliases. Native editable builds are explicitly rejected.
+* Move native qualification into Xcookie source-check declarations and a local
+  build-once/test-same-wheel script. Keep native artifacts outside publishing.
+  Xcookie generates checks.yml; remove the old handwritten native-ci.yml.
+
 ### Maintained Rust native wheel qualification (M10d)
 * Move the direct FFI kernel to one shared native source, preserve the C
   reference, and add a Linux-only opt-in Rust ABI3 wheel build. Keep pure

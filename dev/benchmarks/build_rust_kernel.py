@@ -52,7 +52,7 @@ def make_checkout(source, dest):
     for name in ('progiter', 'tests', 'dev/benchmarks', 'dev/devcheck', 'requirements', 'native'):
         if (source / name).is_dir():
             shutil.copytree(source / name, dest / name, ignore=ignore)
-    for name in ('setup.py', 'pyproject.toml', 'pytest.ini', 'MANIFEST.in', 'README.rst',
+    for name in ('pyproject.toml', 'pytest.ini', 'MANIFEST.in', 'README.rst',
                  'LICENSE', 'GIT_WELL_ARCHIVE_INFO.txt'):
         if (source / name).is_file():
             shutil.copy2(source / name, dest / name)
@@ -185,7 +185,7 @@ def main():
             manifest['link_map'] = describe_link_map(out / 'link-map.txt')
     else:
         env['PROGITER_BUILD_NATIVE'] = 'c'
-        subprocess.run([sys.executable, 'setup.py', 'build_ext', '--inplace', '--force'],
+        subprocess.run([sys.executable, 'native/build_inplace.py', '--implementation', 'c'],
                        cwd=out, env=env, check=True)
         candidates = [p for p in (out / 'progiter').glob('_native*')
                       if p.name in {'_native.abi3.so', '_native.pyd'}

@@ -8,8 +8,8 @@ No native wheels are published by this change.
 From a conventional CPython environment on Linux, with Cargo/rustc and readelf:
 
 ```bash
-PROGITER_BUILD_NATIVE=rust python setup.py build_ext --inplace --force
-PROGITER_BUILD_NATIVE=rust python -m build --wheel --no-isolation
+python native/build_inplace.py --implementation rust
+python -m build --wheel -C native=rust
 ```
 
 `PROGITER_BUILD_NATIVE=0` (default) is compiler-free; `=c` is the reference;
@@ -60,11 +60,21 @@ the developer Rust controls reference it, rather than maintaining forks.
 
 ## Distribution and qualification
 
+PEP 621 metadata, dependency declarations, and the PEP 517 backend are declared in `pyproject.toml`. Legacy requirements files are retained for older developer scripts, not read by the build backend.
+The in-tree backend adapts setuptools' build hooks; no `setup.py` is needed.
+`-C native=rust` (or `c` / `none`) overrides the legacy environment variable.
+Use a pure editable install plus the developer in-place helper if needed;
+native editable builds are rejected explicitly. The sdist is always portable
+and includes the backend and native sources. `MANIFEST.in` lists source inputs
+outside the importable package. Setuptools is bounded below version 83 because
+the adapter uses its non-public `_BuildMetaBackend` hook; widen only after
+build qualification. No packaging code is imported by ProgIter.
+
 The Rust build copies actual dependency license files and build provenance
 into the wheel's private `_native_licenses` directory. They are not imported
 at runtime. The compiler-free and C reference wheels omit those generated
 files. Review Rust toolchain notices and final distribution obligations before
-publishing. CI is manually triggered and does not publish. The production
+publishing. Native qualification runs through Xcookie-generated checks.yml and does not publish. The production
 Rust wheel path is Linux-only for now; Windows/macOS, Linux ARM64, portable
 manylinux/musllinux tags, sanitizers, and subinterpreter testing remain gates.
 The measured M10c binary is qualified on CPython 3.10--3.14 on Linux x86-64;

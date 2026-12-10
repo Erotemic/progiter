@@ -124,7 +124,7 @@ def test_rust_build_tool_missing(native_tools, monkeypatch, tmp_path):
 
 def copy_source(source):
     source.mkdir()
-    for name in ('setup.py', 'pyproject.toml', 'README.rst', 'LICENSE', 'MANIFEST.in'):
+    for name in ('pyproject.toml', 'README.rst', 'LICENSE', 'MANIFEST.in'):
         shutil.copy2(ROOT / name, source / name)
     for name in ('progiter', 'requirements', 'native'):
         shutil.copytree(ROOT / name, source / name, ignore=shutil.ignore_patterns(
@@ -166,8 +166,11 @@ n = a.output.parent / '_native_licenses'; n.mkdir(exist_ok=True)
             (notice / 'STALE').write_bytes(b'stale')
         dist = tmp_path / f'wheel-{i}'
         env = dict(os.environ, PROGITER_BUILD_NATIVE=backend)
-        subprocess.run([sys.executable, 'setup.py', 'build', '--build-lib', str(shared),
-                        'bdist_wheel', '--bdist-dir', str(stage), '--dist-dir', str(dist)],
+        subprocess.run([sys.executable, '-c',
+                        'import sys; sys.path.insert(0, "native"); import _progiter_build_backend as b; '
+                        'b.build_wheel(sys.argv[1], {"--global-option": ["build", "--build-lib", sys.argv[2]], '
+                        '"--build-option": ["--bdist-dir", sys.argv[3]]})',
+                        str(dist), str(shared), str(stage)],
                        cwd=source, env=env, check=True, capture_output=True)
         wheel, = dist.glob('*.whl')
         subprocess.run([sys.executable, str(checker), str(wheel)] +

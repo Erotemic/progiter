@@ -322,7 +322,7 @@ def main():
             if require and problem:
                 p.error(f'{label} native preflight failed in {checkout}: {check}. '
                         'For C, build the in-place binary with PROGITER_BUILD_NATIVE=1 '
-                        'python setup.py build_ext --inplace --force; a wheel alone '
+                        'python native/build_inplace.py --implementation c (or rust); a wheel alone '
                         'does not populate the checkout. For Rust, use build_rust_kernel.py.')
     report = {'schema_version': 1, 'preflight': checks, 'items': a.items, 'repeat': a.repeat, 'warmup': a.warmup,
               'cold_repeat': a.cold_repeat, 'cold_no_site': a.cold_no_site, 'seed': a.seed, 'steady': {},
