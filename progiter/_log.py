@@ -17,8 +17,8 @@ def requested_mode(mode: str | None) -> str | None:
     if mode is None:
         return None
     mode = mode.strip().lower()
-    if mode not in {'auto', 'legacy', 'terminal', 'log'}:
-        raise ValueError(f'Unknown ProgIter mode {mode!r}; choose auto, legacy, terminal, or log')
+    if mode not in {'auto', 'legacy', 'terminal', 'log', 'jsonl'}:
+        raise ValueError(f'Unknown ProgIter mode {mode!r}; choose auto, legacy, terminal, log, or jsonl')
     return mode
 
 

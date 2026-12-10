@@ -73,6 +73,7 @@ from types import TracebackType
 from typing import Any, Iterable, Iterator, Literal, Type, TypeVar
 
 from progiter.progiter import ProgIter, ProgressStatus, _T
+from progiter._events import SCHEMA_VERSION, write_json_record
 from progiter._log import (clean_text, encode_record, globally_disabled,
                           requested_mode, resolve_mode, write_record)
 
@@ -307,6 +308,12 @@ class ManagedProgIter(ProgIter[_T]):
     def update_info(self, text: Any) -> None:
         if self.enabled and text is not None:
             self.info_text = text
+            if self.mode == 'jsonl':
+                task_id, run_id = self._event_identity()
+                write_json_record(self.stream, dict(schema_version=SCHEMA_VERSION,
+                                                    event='info', task_id=task_id,
+                                                    run_id=run_id, message=str(text)))
+                return
             if self._log_policy is not None:
                 write_record(self, 'Info: ' + clean_text(text, 240))
                 return
@@ -764,7 +771,11 @@ class _ProgIterManager(BaseProgIterManager):
                 stream = self.default_progkw.get('file', self.default_progkw.get('stream'))
                 actual_stream = sys.stdout if stream is None else stream
                 mode = resolve_mode(requested_mode(self.default_progkw.get('mode')), actual_stream)
-                if mode == 'log':
+                if mode == 'jsonl':
+                    write_json_record(actual_stream, dict(schema_version=SCHEMA_VERSION,
+                                                          event='info', task_id=None,
+                                                          run_id=None, message=str(text)))
+                elif mode == 'log':
                     actual_stream.write(encode_record(actual_stream, 'Info: ' + clean_text(text, 240)))
                     try:
                         actual_stream.flush()
@@ -946,7 +957,7 @@ class ProgressManager(BaseProgIterManager):
     def __init__(self, backend: str = 'auto', **kwargs: Any) -> None:
         """Choose auto, progiter, rich, or none; other options are task defaults.
 
-        mode='log' or 'auto' selects the plain backend when backend='auto'.
+        mode='log', 'jsonl', or 'auto' selects the plain backend when backend='auto'.
         measure=True is only for backend='none' and retains measurement without
         output. enabled=False disables measurement. auto_policy controls legacy
         automatic selection (auto, rich, progiter, tty, notebook). Rich is optional.

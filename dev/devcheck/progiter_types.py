@@ -3,7 +3,7 @@
 Run: python -m mypy dev/devcheck/progiter_types.py
 """
 from typing import assert_type, Iterator
-from progiter import ProgIter, ProgressManager
+from progiter import ProgIter, ProgressManager, ProgressSnapshot, ProgressEvent
 from progiter.manager import ManagedProgIter
 
 
@@ -11,6 +11,7 @@ def consumer() -> None:
     task = ProgIter(['a', 'b'])
     assert_type(task, ProgIter[str])
     assert_type(iter(task), Iterator[str])
+    assert_type(task.snapshot(), ProgressSnapshot)
     with task as running:
         assert_type(running, ProgIter[str])
         for item in running:
@@ -26,3 +27,9 @@ def consumer() -> None:
     # A manual task has no item type to infer.
     with ProgIter[object](total=3) as manual:
         manual.update(3)
+
+    events: list[ProgressEvent] = []
+    with ProgressManager(backend='none', measure=True, event_sink=events.append) as pm:
+        with pm(total=1) as prog:
+            prog.update()
+    assert_type(events[0].snapshot, ProgressSnapshot)

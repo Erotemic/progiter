@@ -38,7 +38,7 @@ def simulate(workload, mode):
         with ProgressManager(backend='progiter', **options) as pm:
             with pm(total=100, desc='parent') as parent:
                 for i in range(100):
-                    with pm(total=10, desc=f'child {i}') as child:
+                    with pm(total=10, desc=f'child {i}', parent=parent) as child:
                         for _ in range(10):
                             clock.now += 0.01
                             child.update()
@@ -80,7 +80,7 @@ def main():
     results = {}
     for workload in ('fast', 'steady', 'unknown', 'variable', 'idle', 'fanout'):
         results[workload] = {}
-        for mode in ('legacy', 'log'):
+        for mode in ('legacy', 'log', 'jsonl'):
             text = simulate(workload, mode)
             counts = dict(bytes_utf8=len(text.encode('utf8')),
                           records=len([s for s in re.split(r'[\r\n]+', text) if s]),

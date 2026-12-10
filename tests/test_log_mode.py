@@ -248,7 +248,7 @@ def test_global_disable(monkeypatch):
     assert not pm.progiter(enabled=True).enabled
 
 
-@pytest.mark.parametrize('key,value', [('PROGITER_MODE', 'jsonl'),
+@pytest.mark.parametrize('key,value', [('PROGITER_MODE', 'invalid-mode'),
                                         ('PROGITER_DISABLE', 'maybe'),
                                         ('PROGITER_MIN_INTERVAL', 'nan'),
                                         ('PROGITER_MIN_INTERVAL', '-1'),

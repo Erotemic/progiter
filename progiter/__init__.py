@@ -2,7 +2,8 @@
 
 Use ProgIter for a loop or manual updates; ProgressManager coordinates
 multiple tasks and optional Rich presentation. Use mode='log' for sparse
-append-only captured output. The default format is unchanged.
+append-only captured output, mode='jsonl' for structured events, and
+snapshot() for immutable observations. The default format is unchanged.
 
 Run ``python -m progiter --examples`` for the installed guide, or see
 https://progiter.readthedocs.io/en/latest/ for full documentation.
@@ -25,5 +26,6 @@ from progiter import progiter
 
 from progiter.manager import (ProgressManager,)
 from progiter.progiter import (ProgIter,)
+from progiter._events import ProgressSnapshot, ProgressEvent, ProgressStatus
 
-__all__ = ['ProgIter', 'ProgressManager', 'manager', 'progiter']
+__all__ = ['ProgIter', 'ProgressManager', 'ProgressSnapshot', 'ProgressEvent', 'ProgressStatus', 'manager', 'progiter']
