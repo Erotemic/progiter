@@ -8,24 +8,34 @@ name: PurePyCI
 
 on:
   push:
+    # Restricting push triggers to the default branch avoids running
+    # validation twice (push + pull_request events) for every push to a PR
+    # branch. Feature branches are covered by pull_request; release refs are
+    # handled by release.yml.
+    branches: [ main ]
   pull_request:
     branches: [ main ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   lint_job:
     ##
     # Run quick linting and typing checks.
     # To disable all linting add "linter=false" to the xcookie config.
-    # To disable type checks add "notypes" to the xcookie tags.
+    # Select type checkers with "typecheck_tools"; use [] or the
+    # "notypes" tag to disable them.
     ##
     runs-on: ubuntu-latest
     steps:
     - name: Checkout source
       uses: actions/checkout@v6.0.2
-    - name: Set up Python 3.14 for linting
+    - name: Set up Python 3.15 for linting
       uses: actions/setup-python@v6.2.0
       with:
-        python-version: '3.14'
+        python-version: '3.15'
     - name: Install dependencies
       run: |-
         python -m pip install pip uv -U
@@ -37,7 +47,7 @@ jobs:
     - name: Typecheck
       run: |-
         python -m pip install ty
-        pip install -r requirements/runtime.txt
+        pip install --prefer-binary -e ".[tests,optional]"
         ty check ./progiter
   build_and_test_sdist:
     ##
@@ -49,20 +59,19 @@ jobs:
     steps:
     - name: Checkout source
       uses: actions/checkout@v6.0.2
-    - name: Set up Python 3.14
+    - name: Set up Python 3.15
       uses: actions/setup-python@v6.2.0
       with:
-        python-version: '3.14'
+        python-version: '3.15'
     - name: Upgrade pip
       run: |-
         python -m pip install pip uv -U
-        python -m pip install --prefer-binary -r requirements/tests.txt
-        python -m pip install --prefer-binary -r requirements/runtime.txt
+        python -m pip install --prefer-binary -e ".[tests]"
     - name: Build sdist
       shell: bash
       run: |-
         python -m pip install pip uv -U
-        python -m uv pip install setuptools>=0.8 wheel build twine
+        python -m uv pip install "setuptools>=77" wheel build twine
         python -m build --sdist --outdir wheelhouse
         python -m twine check ./wheelhouse/progiter*.tar.gz
     - name: Install sdist
@@ -82,6 +91,7 @@ jobs:
         # Get path to installed package
         MOD_DPATH=$(python -c "import progiter, os; print(os.path.dirname(progiter.__file__))")
         echo "MOD_DPATH = $MOD_DPATH"
+        MOD_NAME=progiter
         python -m pytest --verbose --cov=progiter $MOD_DPATH ../tests
         cd ..
     - name: Test full loose sdist
@@ -98,6 +108,7 @@ jobs:
         # Get path to installed package
         MOD_DPATH=$(python -c "import progiter, os; print(os.path.dirname(progiter.__file__))")
         echo "MOD_DPATH = $MOD_DPATH"
+        MOD_NAME=progiter
         python -m pytest --verbose --cov=progiter $MOD_DPATH ../tests
         cd ..
     - uses: actions/upload-artifact@v6.0.0
@@ -110,7 +121,7 @@ jobs:
     # Build the pure-python wheels independently on a per-platform basis.
     # These will be tested later in the test_purepy_wheels step.
     ##
-    name: ${{ matrix.python-version }} on ${{ matrix.os }}, arch=${{ matrix.arch }} with ${{ matrix.install-extras }}
+    name: Build wheel ${{ matrix.python-version }} on ${{ matrix.os }}, arch=${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -118,7 +129,7 @@ jobs:
         os:
         - ubuntu-latest
         python-version:
-        - '3.14'
+        - '3.15'
         arch:
         - auto
     steps:
@@ -132,7 +143,7 @@ jobs:
       shell: bash
       run: |-
         python -m pip install pip uv -U
-        python -m uv pip install setuptools>=0.8 wheel build twine
+        python -m uv pip install "setuptools>=77" wheel build twine
         python -m build --wheel --outdir wheelhouse
         python -m twine check ./wheelhouse/progiter*.whl
     - name: Show built files
@@ -149,7 +160,6 @@ jobs:
     # build_purepy_wheels step in this independent environment.
     ##
     name: ${{ matrix.python-version }} on ${{ matrix.os }}, arch=${{ matrix.arch }} with ${{ matrix.install-extras }}
-    if: "! startsWith(github.event.ref, 'refs/heads/release')"
     runs-on: ${{ matrix.os }}
     needs:
     - build_purepy_wheels
@@ -163,137 +173,210 @@ jobs:
           install-extras: tests
           os: ubuntu-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'true'
           lock-requirements: requirements/locks/tests.txt
         - python-version: '3.10'
           install-extras: tests
           os: macOS-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'true'
           lock-requirements: requirements/locks/tests.txt
         - python-version: '3.10'
           install-extras: tests
           os: windows-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'true'
           lock-requirements: requirements/locks/tests.txt
-        - python-version: '3.14'
+        - python-version: '3.15'
           install-extras: tests,optional
           os: ubuntu-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'true'
           lock-requirements: requirements/locks/tests-optional.txt
-        - python-version: '3.14'
+        - python-version: '3.15'
           install-extras: tests,optional
           os: macOS-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'true'
           lock-requirements: requirements/locks/tests-optional.txt
-        - python-version: '3.14'
+        - python-version: '3.15'
           install-extras: tests,optional
           os: windows-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'true'
           lock-requirements: requirements/locks/tests-optional.txt
-        - python-version: '3.14'
+        - python-version: '3.15'
           install-extras: tests
           os: macOS-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
-        - python-version: '3.14'
+        - python-version: '3.15'
           install-extras: tests
           os: windows-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
         - python-version: '3.10'
           install-extras: tests,optional
           os: ubuntu-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
         - python-version: '3.11'
           install-extras: tests,optional
           os: ubuntu-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
         - python-version: '3.12'
           install-extras: tests,optional
           os: ubuntu-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
         - python-version: '3.13'
           install-extras: tests,optional
           os: ubuntu-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
         - python-version: '3.14'
           install-extras: tests,optional
           os: ubuntu-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
-        - python-version: pypy-3.11
+        - python-version: '3.15'
           install-extras: tests,optional
           os: ubuntu-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
         - python-version: '3.10'
           install-extras: tests,optional
           os: macOS-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
         - python-version: '3.11'
           install-extras: tests,optional
           os: macOS-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
         - python-version: '3.12'
           install-extras: tests,optional
           os: macOS-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
         - python-version: '3.13'
           install-extras: tests,optional
           os: macOS-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
         - python-version: '3.14'
           install-extras: tests,optional
           os: macOS-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
-        - python-version: pypy-3.11
+        - python-version: '3.15'
           install-extras: tests,optional
           os: macOS-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
         - python-version: '3.10'
           install-extras: tests,optional
           os: windows-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
         - python-version: '3.11'
           install-extras: tests,optional
           os: windows-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
         - python-version: '3.12'
           install-extras: tests,optional
           os: windows-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
         - python-version: '3.13'
           install-extras: tests,optional
           os: windows-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
         - python-version: '3.14'
           install-extras: tests,optional
           os: windows-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
-        - python-version: pypy-3.11
+        - python-version: '3.15'
           install-extras: tests,optional
           os: windows-latest
           arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
+          use-lockfile: 'false'
+        - python-version: pypy-3.11
+          install-extras: tests
+          os: ubuntu-latest
+          arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
+          use-lockfile: 'false'
+        - python-version: pypy-3.11
+          install-extras: tests
+          os: macOS-latest
+          arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
+          use-lockfile: 'false'
+        - python-version: pypy-3.11
+          install-extras: tests
+          os: windows-latest
+          arch: auto
+          allow-prereleases: 'false'
+          check-latest: 'false'
           use-lockfile: 'false'
     steps:
     - name: Checkout source
@@ -307,6 +390,8 @@ jobs:
       uses: actions/setup-python@v6.2.0
       with:
         python-version: ${{ matrix.python-version }}
+        allow-prereleases: ${{ matrix.allow-prereleases }}
+        check-latest: ${{ matrix.check-latest }}
     - uses: actions/download-artifact@v7.0.0
       name: Download wheels
       with:
@@ -323,12 +408,24 @@ jobs:
         USE_UV_LOCK: ${{ matrix.use-lockfile }}
         LOCK_REQUIREMENTS: ${{ matrix.lock-requirements }}
       run: |-
+        if [[ "${RUNNER_OS:-}" == "Windows" ]]; then
+            MSVC_CL_EXE="$(command -v cl.exe || true)"
+            if [[ -n "$MSVC_CL_EXE" ]]; then
+                MSVC_LINK_DIR="$(dirname "$MSVC_CL_EXE")"
+                export PATH="$MSVC_LINK_DIR:$PATH"
+                hash -r
+                echo "Prioritized MSVC linker directory: $MSVC_LINK_DIR"
+                echo "Resolved link.exe: $(command -v link.exe || true)"
+            else
+                echo "MSVC cl.exe was not found; leaving PATH unchanged"
+            fi
+        fi
         echo "Finding the path to the wheel"
         ls wheelhouse || echo "wheelhouse does not exist"
         echo "Installing helpers: update pip"
         python -m pip install pip uv -U
         echo "Installing helpers: setuptools"
-        python -m uv pip install --resolution=highest setuptools>=0.8 setuptools_scm wheel build -U
+        python -m uv pip install --resolution=highest "setuptools>=77" setuptools_scm wheel build -U
         echo "Installing helpers: tomli and pkginfo"
         python -m uv pip install --resolution=highest tomli pkginfo packaging
         export WHEEL_FPATH=$(python -c "if 1:
@@ -371,12 +468,20 @@ jobs:
                 echo "USE_UV_LOCK=true but LOCK_REQUIREMENTS is empty"
                 exit 1
             fi
-            if [[ ! -f "$LOCK_REQUIREMENTS" ]]; then
-                echo "Missing checked-in lock requirements: $LOCK_REQUIREMENTS"
+            if [[ ! -f uv.lock ]]; then
+                echo "Missing uv.lock; run dev/refresh_locks.sh and commit uv.lock"
                 exit 1
             fi
-            echo "Using checked-in lock requirements: $LOCK_REQUIREMENTS"
-            cat "$LOCK_REQUIREMENTS"
+            UV_EXPORT_EXTRAS=()
+            if [[ -n "${INSTALL_EXTRAS:-}" ]]; then
+                IFS="," read -r -a UV_EXTRAS <<< "$INSTALL_EXTRAS"
+                for extra in "${UV_EXTRAS[@]}"; do
+                    UV_EXPORT_EXTRAS+=(--extra "$extra")
+                done
+            fi
+            mkdir -p "$(dirname "$LOCK_REQUIREMENTS")"
+            echo "Exporting constraints from uv.lock for ${INSTALL_EXTRAS:-runtime}"
+            python -m uv export --locked --no-emit-project --format requirements.txt --no-hashes "${UV_EXPORT_EXTRAS[@]}" -o "$LOCK_REQUIREMENTS"
             LOCK_ARGS=(--constraint "$LOCK_REQUIREMENTS")
         fi
         python -m uv pip install --prerelease=allow "${LOCK_ARGS[@]}" "${INSTALL_TARGET}"
@@ -404,7 +509,7 @@ jobs:
         running the pytest command inside the workspace
         ---
         "
-        python -m pytest --verbose -p pytester -p no:doctest --xdoctest --cov-config ../pyproject.toml --cov-report term --durations=100 --cov="$MOD_NAME" "$MOD_DPATH" ../tests
+        python -m pytest --verbose --xdoctest --cov-config ../pyproject.toml --cov-report term --durations=100 --cov="$MOD_NAME" "$MOD_DPATH" ../tests
         echo "pytest command finished, moving the coverage file to the repo root"
         ls -al
         # Move coverage file to a new name
@@ -432,5 +537,3 @@ jobs:
       with:
         file: ./coverage.xml
         token: ${{ secrets.CODECOV_TOKEN }}
-
-
