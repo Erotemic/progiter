@@ -6,3 +6,6 @@ compile_error!("enable raw-kernel or pyo3-wrapper");
 mod pyo3_kernel;
 #[cfg(feature = "raw-kernel")]
 mod raw;
+
+#[cfg(feature = "raw-kernel")]
+const IMPLEMENTATION: &core::ffi::CStr = c"rust-ffi";

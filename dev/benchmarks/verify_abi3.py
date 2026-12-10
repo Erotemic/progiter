@@ -102,7 +102,7 @@ def verify(path, pythons, expected=None):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('artifact', type=Path, help='ABI3 wheel or built source checkout')
-    parser.add_argument('--expect', choices=['c', 'rust-pyo3', 'rust-ffi'])
+    parser.add_argument('--expect', choices=['c', 'rust-pyo3', 'rust-ffi', 'rust-ffi-modern', 'rust-nostd'])
     parser.add_argument('--python', action='append', dest='pythons', help='interpreter executable (repeatable)')
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()

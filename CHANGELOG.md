@@ -6,6 +6,15 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased - ProgIter 3 development]
 
+### Minimal-runtime Rust experiment (M10c)
+* Add an isolated no_std raw FFI candidate using a pinned and narrowly
+  scoped PyO3 FFI 0.29.0 dependency, with no changes to the iteration algorithm.
+* Compare the historical Rust reference, modern std controls, and no_std at
+  the same compiler settings. Audit the ABI, record linker maps and runtime
+  metadata, and optionally verify the identical binary across Python minors.
+* The no_std panic and Rust heap-allocation policies are experimental and
+  fatal on internal violations. The production C extension is unchanged.
+
 ### Rust footprint experiment (M10b)
 * Keep the direct stable-ABI Rust candidate separate from high-level PyO3;
   compare the pinned FFI-only dependency configuration with the historical

@@ -401,7 +401,7 @@ unsafe extern "C" fn module_exec(module: Obj) -> c_int {
     (*m).kernel_type = make_kernel_type(module).cast();
     if (*m).kernel_type.is_null() { return -1; }
     if f::PyModule_AddIntConstant(module, c"KERNEL_ABI".as_ptr(), 1) < 0
-        || f::PyModule_AddStringConstant(module, c"IMPLEMENTATION".as_ptr(), c"rust-ffi".as_ptr()) < 0
+        || f::PyModule_AddStringConstant(module, c"IMPLEMENTATION".as_ptr(), crate::IMPLEMENTATION.as_ptr()) < 0
         || f::PyModule_AddStringConstant(module, c"PYTHON_ABI".as_ptr(), c"cp310-abi3".as_ptr()) < 0
         || f::PyModule_AddObjectRef(module, c"State".as_ptr(), (*m).state_type.cast()) < 0
         || f::PyModule_AddObjectRef(module, c"Kernel".as_ptr(), (*m).kernel_type.cast()) < 0 { return -1; }

@@ -73,7 +73,7 @@ def test_incompatible_binary_falls_back_once(monkeypatch, version):
 def test_native_identity_and_refcount_stress():
     native = pytest.importorskip('progiter._native')
     assert native.KERNEL_ABI == _kernel._KERNEL_ABI, 'rebuild the native extension with --force'
-    assert native.IMPLEMENTATION in {'c', 'rust-pyo3', 'rust-ffi'}
+    assert native.IMPLEMENTATION in {'c', 'rust-pyo3', 'rust-ffi', 'rust-ffi-modern', 'rust-nostd'}
     assert native.PYTHON_ABI == 'cp310-abi3'
     binary = Path(native.__file__).name
     assert binary in {'_native.abi3.so', '_native.pyd'} or (binary.startswith('_native.abi3-') and binary.endswith('.so'))

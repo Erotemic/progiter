@@ -568,8 +568,10 @@ runtime dependencies. Prefer Rust for the maintained binary implementation,
 subject to correctness, footprint, first-use cost and performance qualification;
 retain C as a developer reference. M10b measures stripped C against the same
 Rust FFI algorithm with lean dependencies and compiler profiles. See
-[the footprint experiment](progiter_3_rust_footprint.md). Do not publish or
-switch production implementations before the qualification gates are met.
+[the footprint experiment](progiter_3_rust_footprint.md). M10c isolates the
+contribution of the Rust target standard library with a controlled
+[minimal-runtime experiment](progiter_3_rust_minimal_runtime.md). Do not publish
+or switch production implementations before the qualification gates are met.
 
 ### 8.2 Direct LLM usability evaluation
 

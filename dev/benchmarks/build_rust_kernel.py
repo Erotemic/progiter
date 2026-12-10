@@ -20,6 +20,10 @@ from native_footprint import describe
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILES = ('release', 'stripped', 'fat', 'compact', 'compact-s', 'compact-z')
+MODERN_PROFILES = ('release', 'fat', 'compact', 'compact-s', 'compact-z')
+IMPLEMENTATIONS = {'rust': 'rust-pyo3', 'rust-ffi': 'rust-ffi', 'c': 'c',
+                   'rust-ffi-modern': 'rust-ffi-modern', 'rust-nostd': 'rust-nostd'}
+MODERN = frozenset(('rust-ffi-modern', 'rust-nostd'))
 
 
 def rust_features(implementation, with_pyo3=False):
@@ -29,6 +33,10 @@ def rust_features(implementation, with_pyo3=False):
         if with_pyo3:
             return ['--features', 'raw-kernel'], ['pyo3-wrapper', 'raw-kernel']
         return ['--no-default-features', '--features', 'raw-kernel'], ['raw-kernel']
+    if implementation == 'rust-ffi-modern':
+        return [], []
+    if implementation == 'rust-nostd':
+        return ['--features', 'no-std'], ['no-std']
     raise ValueError(f'not a Rust implementation: {implementation}')
 
 
@@ -54,7 +62,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir', type=Path, required=True, help='new isolated checkout')
     parser.add_argument('--source', type=Path, default=ROOT)
-    parser.add_argument('--implementation', choices=['rust', 'rust-ffi', 'c'], default='rust')
+    parser.add_argument('--implementation', choices=IMPLEMENTATIONS, default='rust')
     parser.add_argument('--profile', choices=PROFILES, default='release',
                         help='Cargo build profile (Rust only)')
     parser.add_argument('--with-pyo3', action='store_true',
@@ -62,6 +70,8 @@ def main():
     parser.add_argument('--strip-c', action='store_true',
                         help='strip nonessential symbols from the isolated C binary (Linux only)')
     parser.add_argument('--audit', action='store_true', help='run strict abi3audit on the binary')
+    parser.add_argument('--link-map', action='store_true',
+                        help='capture linker map in the isolated checkout (Rust, Linux)')
     parser.add_argument('--offline', action='store_true', help='Cargo offline mode')
     parser.add_argument('--lockfile', type=Path, help='reuse Cargo.lock from an earlier Rust build')
     args = parser.parse_args()
@@ -76,6 +86,16 @@ def main():
         parser.error('--strip-c requires C, Linux, and the strip utility')
     if args.implementation == 'rust' and args.profile.startswith('compact'):
         parser.error('panic-abort compact profiles are for the raw FFI candidate only')
+    if args.implementation in MODERN and args.profile not in MODERN_PROFILES:
+        parser.error('unsupported profile for modern FFI crate')
+    if args.implementation == 'rust-nostd' and not args.profile.startswith('compact'):
+        parser.error('rust-nostd requires a compact panic-abort profile')
+    if args.implementation == 'rust-nostd' and not sys.platform.startswith('linux'):
+        parser.error('rust-nostd is currently an experimental Linux build')
+    if args.link_map and (args.implementation == 'c' or not sys.platform.startswith('linux')):
+        parser.error('--link-map requires Rust and Linux')
+    if args.implementation == 'rust-nostd' and not shutil.which('readelf'):
+        parser.error('rust-nostd requires readelf for runtime validation')
     if args.implementation.startswith('rust') and not shutil.which('cargo'):
         parser.error('Cargo is required for the Rust experiment')
     out = args.output_dir.resolve()
@@ -98,21 +118,37 @@ def main():
                 'source_checkout': str(source), 'python_abi': 'cp310-abi3'}
     start = time.perf_counter()
     if args.implementation.startswith('rust'):
-        crate = out / 'dev/benchmarks/rust_kernel'
+        modern = args.implementation in MODERN
+        crate = out / 'dev/benchmarks' / ('rust_kernel_core' if modern else 'rust_kernel')
+        shared_raw = out / 'dev/benchmarks/rust_kernel/src/raw.rs'
         target_dir = out / 'cargo-target'
         env['PYO3_PYTHON'] = sys.executable
         # Avoid silently inheriting a cross-compilation/ABI configuration.
         for key in ('PYO3_CONFIG_FILE', 'PYO3_CROSS', 'PYO3_CROSS_LIB_DIR',
-                    'PYO3_CROSS_PYTHON_VERSION', 'PYO3_NO_PYTHON', 'CARGO_BUILD_TARGET'):
+                    'PYO3_CROSS_PYTHON_VERSION', 'PYO3_CROSS_PYTHON_IMPLEMENTATION',
+                    'PYO3_NO_PYTHON', 'PYO3_USE_ABI3_FORWARD_COMPATIBILITY',
+                    'PYO3_USE_STABLE_ABI_FORWARD_COMPATIBILITY',
+                    'UNSAFE_PYO3_SKIP_VERSION_CHECK', 'PYO3_PRINT_CONFIG', 'CARGO_BUILD_TARGET'):
             env.pop(key, None)
         feature_args, features = rust_features(args.implementation, args.with_pyo3)
-        cmd = ['cargo', 'build', '--profile', args.profile, '--target-dir', str(target_dir), *feature_args]
+        cmd = ['cargo', 'rustc' if args.link_map else 'build', '--profile', args.profile, '--target-dir', str(target_dir), *feature_args]
         if args.offline:
             cmd.append('--offline')
+        if modern:
+            from prepare_core_bindings import prepare
+            manifest['ffi_source'] = prepare(crate, env, args.offline)
         if args.lockfile:
             shutil.copy2(args.lockfile, crate / 'Cargo.lock')
-        if (crate / 'Cargo.lock').is_file():
-            cmd.append('--locked')
+        if not (crate / 'Cargo.lock').is_file():
+            # Resolve once in the isolated crate, never mutate the source tree.
+            # The sweep reuses this exact lockfile for every modern candidate.
+            lock_cmd = ['cargo', 'generate-lockfile']
+            if args.offline:
+                lock_cmd.append('--offline')
+            subprocess.run(lock_cmd, cwd=crate, env=env, check=True)
+        cmd.append('--locked')
+        if args.link_map:
+            cmd.extend(['--', '-C', 'link-arg=-Wl,-Map=' + str(out / 'link-map.txt')])
         subprocess.run(cmd, cwd=crate, env=env, check=True)
         filename = ('_native.dll' if sys.platform == 'win32' else
                     'lib_native.dylib' if sys.platform == 'darwin' else 'lib_native.so')
@@ -122,7 +158,7 @@ def main():
         if args.offline:
             tree_cmd.append('--offline')
         tree = subprocess.check_output(tree_cmd, cwd=crate, env=env, text=True).splitlines()
-        if args.implementation == 'rust-ffi' and not args.with_pyo3:
+        if (args.implementation == 'rust-ffi' and not args.with_pyo3) or modern:
             if any(line.startswith('pyo3 v') for line in tree):
                 raise RuntimeError('lean raw kernel unexpectedly depends on high-level PyO3')
         manifest.update(cargo_features=features, cargo_profile=args.profile,
@@ -135,10 +171,18 @@ def main():
                         rustc=subprocess.check_output(['rustc', '-Vv'], text=True).strip(),
                         cargo_lock_sha256=sha(crate / 'Cargo.lock'),
                         cargo_toml_sha256=sha(crate / 'Cargo.toml'),
-                        rust_source_sha256=sha(crate / 'src' / ('raw.rs' if args.implementation == 'rust-ffi' else 'pyo3_kernel.rs')),
+                        rust_source_sha256=sha(shared_raw if args.implementation != 'rust' else crate / 'src/pyo3_kernel.rs'),
+                        rust_runtime=('no_std' if args.implementation == 'rust-nostd' else 'std'),
+                        ffi_version='0.29.0' if modern else '0.27.2',
+                        cargo_lock=str((crate / 'Cargo.lock').relative_to(out)),
                         rust_sources={str(p.relative_to(crate)): sha(p) for p in sorted((crate / 'src').glob('*.rs'))},
                         build_rs_sha256=sha(crate / 'build.rs'),
                         rustflags=env.get('RUSTFLAGS'))
+        if modern:
+            manifest['rust_sources']['../rust_kernel/src/raw.rs'] = sha(shared_raw)
+        if args.link_map:
+            from native_footprint import describe_link_map
+            manifest['link_map'] = describe_link_map(out / 'link-map.txt')
     else:
         env['PROGITER_BUILD_NATIVE'] = '1'
         subprocess.run([sys.executable, 'setup.py', 'build_ext', '--inplace', '--force'],
@@ -158,6 +202,10 @@ def main():
         manifest['strip_c'] = args.strip_c
     manifest['build_seconds'] = time.perf_counter() - start
     manifest['footprint'] = footprint = describe(target)
+    if args.implementation == 'rust-nostd':
+        from native_footprint import check_minimal_runtime
+        check_minimal_runtime(footprint, manifest.get('link_map'))
+        manifest['minimal_runtime_check'] = 'passed'
     manifest['binary_sha256'] = footprint['binary_sha256']
     manifest['binary_bytes'] = footprint['binary_bytes']
     if args.audit:
@@ -165,7 +213,7 @@ def main():
                         '--assume-minimum-abi3', '3.10', str(target)], check=True)
         manifest['abi3audit'] = 'passed'
     # Verify identity and actual automatic selection, not just importability.
-    expected = {'rust': 'rust-pyo3', 'rust-ffi': 'rust-ffi', 'c': 'c'}[args.implementation]
+    expected = IMPLEMENTATIONS[args.implementation]
     subprocess.run([sys.executable, '-I', '-c', '''
 import sys
 sys.path.insert(0, sys.argv[1])
