@@ -1,7 +1,13 @@
 /* Optional CPython kernel. The Python engine owns scheduling, rendering,
  * and lifecycle; this module owns only hot state and source iteration.
- * Conventional GIL builds only. No limited-API or free-threaded claim. */
+ * CPython 3.10+ limited API; conventional GIL builds only. */
 #define PY_SSIZE_T_CLEAN
+#ifndef Py_LIMITED_API
+#define Py_LIMITED_API 0x030A0000
+#endif
+#if Py_LIMITED_API != 0x030A0000
+#error "ProgIter requires the CPython 3.10 limited API"
+#endif
 #include <Python.h>
 #include <limits.h>
 
@@ -33,6 +39,13 @@ typedef struct {
     PyTypeObject *kernel_type;
 } ModuleState;
 
+/* Py_XSETREF is not available throughout the 3.10 limited API. */
+static void replace_ref(PyObject **slot, PyObject *value) {
+    PyObject *old = *slot;
+    *slot = value;
+    Py_XDECREF(old);
+}
+
 static int number_set(Number *n, PyObject *value) {
     if (!value) {
         PyErr_SetString(PyExc_AttributeError, "cannot delete kernel state");
@@ -50,7 +63,7 @@ static int number_set(Number *n, PyObject *value) {
         }
     }
     n->initialized = 1;
-    Py_XSETREF(n->object, Py_NewRef(value));
+    replace_ref(&n->object, Py_NewRef(value));
     return 0;
 }
 
@@ -79,7 +92,7 @@ static int set_finished(State *s, PyObject *v, void *closure) {
         PyErr_SetString(PyExc_AttributeError, "cannot delete kernel state");
         return -1;
     }
-    Py_XSETREF(s->finished, Py_NewRef(v));
+    replace_ref(&s->finished, Py_NewRef(v));
     return 0;
 }
 static int state_init(State *s, PyObject *args, PyObject *kwds) {
@@ -105,7 +118,7 @@ static void state_dealloc(State *s) {
     PyTypeObject *type = Py_TYPE(s);
     PyObject_GC_UnTrack(s);
     state_clear(s);
-    type->tp_free((PyObject *)s);
+    ((freefunc)PyType_GetSlot(type, Py_tp_free))((PyObject *)s);
     Py_DECREF(type);
 }
 static PyGetSetDef state_getset[] = {
@@ -138,7 +151,7 @@ static void kernel_dealloc(Kernel *k) {
     PyTypeObject *type = Py_TYPE(k);
     PyObject_GC_UnTrack(k);
     kernel_clear(k);
-    type->tp_free((PyObject *)k);
+    ((freefunc)PyType_GetSlot(type, Py_tp_free))((PyObject *)k);
     Py_DECREF(type);
 }
 static int kernel_init(Kernel *k, PyObject *args, PyObject *kwds) {
@@ -292,20 +305,16 @@ static int module_exec(PyObject *module) {
     m->kernel_type = (PyTypeObject *)PyType_FromModuleAndSpec(module, &kernel_spec, NULL);
     if (!m->kernel_type) return -1;
     if (PyModule_AddIntConstant(module, "KERNEL_ABI", 1) < 0 ||
-        PyModule_AddStringConstant(module, "IMPLEMENTATION", "c") < 0) return -1;
+        PyModule_AddStringConstant(module, "IMPLEMENTATION", "c") < 0 ||
+        PyModule_AddStringConstant(module, "PYTHON_ABI", "cp310-abi3") < 0) return -1;
     if (PyModule_AddObjectRef(module, "State", (PyObject *)m->state_type) < 0 ||
         PyModule_AddObjectRef(module, "Kernel", (PyObject *)m->kernel_type) < 0) return -1;
     return 0;
 }
 static PyModuleDef_Slot module_slots[] = {
     {Py_mod_exec, module_exec},
-#if PY_VERSION_HEX >= 0x030C0000
-    /* Do not advertise isolated subinterpreter support until tested. */
-    {Py_mod_multiple_interpreters, Py_MOD_MULTIPLE_INTERPRETERS_NOT_SUPPORTED},
-#endif
-#if PY_VERSION_HEX >= 0x030D0000
-    {Py_mod_gil, Py_MOD_GIL_USED},
-#endif
+    /* Slots introduced after 3.10 cannot be emitted into a cp310-abi3
+     * binary. Isolated subinterpreter support is not qualified. */
     {0, NULL}
 };
 static struct PyModuleDef module = {

@@ -23,16 +23,22 @@ def main():
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
     source = Path(__file__).resolve().parent / 'native' / 'probe.c'
-    dist = Distribution({'ext_modules': [Extension('_progiter_probe', [str(source)])]})
+    dist = Distribution({'ext_modules': [Extension('_progiter_probe', [str(source)],
+        define_macros=[('Py_LIMITED_API', '0x030A0000')], py_limited_api=True)]})
     command = dist.get_command_obj('build_ext')
     command.build_lib = str(output)
     command.build_temp = str(output / 'temp')
     command.force = True
     dist.run_command('build_ext')
     binary = Path(command.get_ext_fullpath('_progiter_probe'))
+    # An old version-specific build otherwise shadows the stable-ABI probe.
+    for pattern in ('_progiter_probe.cpython-*.so', '_progiter_probe.cp*.pyd'):
+        for old in output.glob(pattern):
+            old.unlink()
     compiler = command.compiler
     manifest = {
         'python': sys.version, 'platform': platform.platform(),
+        'python_abi': 'cp310-abi3', 'binary': binary.name,
         'source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
         'binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
         'compiler_type': getattr(compiler, 'compiler_type', None),

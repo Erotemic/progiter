@@ -6,6 +6,17 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased - ProgIter 3 development]
 
+### Stable ABI native policy (M9d)
+* Target CPython 3.10's Limited API for the C accelerator and developer C
+  probe, and enable PyO3's abi3-py310 feature for the experimental Rust kernel.
+  Native wheels must carry cp310-abi3 tags; pure wheels remain py3-none-any.
+* Rebuilds remove obsolete version-specific in-place extension files after a
+  successful build. The lazy loader checks the new Python ABI marker.
+* Qualify one unchanged native wheel per platform across CPython minors, with
+  strict symbol audit and wheel-structure checks. Add a local same-wheel
+  smoke-test tool and record the stable ABI performance comparison. See
+  `docs/planning/progiter_3_stable_abi.md`.
+
 ### Performance and native hardening (M9c)
 * Import the manager lazily while preserving public names, typing and identity.
   Standalone iteration no longer imports the manager or concurrent.futures.

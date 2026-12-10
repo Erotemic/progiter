@@ -1,3 +1,6 @@
+> Historical M9c report: M9d supersedes its version-specific ABI policy. See
+> `progiter_3_stable_abi.md` for the current stable-ABI contract and build instructions.
+
 # M9c: Native release hardening and startup budget
 
 ## Decision and scope

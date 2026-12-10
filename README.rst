@@ -23,6 +23,9 @@ experimental build-time opt-in, loaded only for eligible synchronous runs.
 Set ``PROGITER_DISABLE_NATIVE=1`` to force the portable Python implementation.
 There are no API changes or mandatory dependencies. See the development
 performance notes in ``docs/planning/progiter_3_native_integration.md``.
+Native builds target the CPython 3.10 stable ABI (``cp310-abi3``); the
+compiler-free wheel and pure-Python fallback remain available. See
+``docs/planning/progiter_3_stable_abi.md`` for qualification and reproduction.
 
 Progress for logs and coding agents
 ----------------------------------

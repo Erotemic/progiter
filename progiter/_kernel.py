@@ -19,6 +19,7 @@ class PythonState:
 _UNTRIED = object()
 _native = _UNTRIED
 _KERNEL_ABI = 1
+_PYTHON_ABI = "cp310-abi3"
 # Amortize extension loading separately from steady-state kernel overhead.
 # These are provisional performance policies, not public counting contracts.
 _NATIVE_MIN_ITEMS = 4096
@@ -56,11 +57,12 @@ def native_kernel(total, count):
             # The optional binary may be left over from an older editable
             # installation. Fail closed to the portable implementation.
             if (getattr(module, 'KERNEL_ABI', None) != _KERNEL_ABI
+                    or getattr(module, 'PYTHON_ABI', None) != _PYTHON_ABI
                     or not callable(getattr(module, 'State', None))
                     or not callable(getattr(module, 'Kernel', None))):
                 _native = None
                 import warnings
-                warnings.warn('ProgIter native accelerator has an incompatible kernel ABI; '
+                warnings.warn('ProgIter native accelerator has an incompatible kernel ABI or Python ABI; '
                               'rebuild the extension or use Python', RuntimeWarning, stacklevel=2)
             else:
                 _native = module

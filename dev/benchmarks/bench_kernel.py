@@ -126,6 +126,7 @@ def native_identity(checkout):
             'binaries': {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in binaries},
             'implementation': getattr(module, 'IMPLEMENTATION', None),
             'kernel_abi': getattr(module, 'KERNEL_ABI', None),
+            'python_abi': getattr(module, 'PYTHON_ABI', None),
             'build': json.loads(build.read_text()) if build.is_file() else None}
 
 
@@ -199,6 +200,7 @@ def main():
     p.add_argument('--seed', type=int, default=0)
     p.add_argument('--full', action='store_true')
     p.add_argument('--require-native', action='store_true', help='fail if an integrated checkout does not actually select its native kernel')
+    p.add_argument('--require-abi3', action='store_true', help='require both checkouts to select cp310-abi3 kernels')
     p.add_argument('--output', type=Path)
     p.add_argument('--show', type=Path, help='display an existing report')
     p.add_argument('--worker', action='store_true', help=argparse.SUPPRESS)
@@ -229,6 +231,11 @@ def main():
         report['steady'][label] = json.loads(subprocess.check_output(command, env=environment(), text=True))
     integrated = {label: 'progiter.python.default' in result['selected']
                   for label, result in report['steady'].items()}
+    if a.require_abi3:
+        for label, result in report['steady'].items():
+            if (result['selected'].get('progiter.auto.default') != 'progiter._native'
+                    or result.get('native_identity', {}).get('python_abi') != 'cp310-abi3'):
+                p.error(f'{label} did not select its cp310-abi3 kernel')
     if a.require_native:
         if not integrated['current']:
             p.error('current checkout has no integrated kernel')

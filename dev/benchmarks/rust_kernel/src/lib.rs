@@ -194,6 +194,7 @@ impl Kernel {
 #[pymodule(gil_used = true)]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("KERNEL_ABI", 1)?;
+    m.add("PYTHON_ABI", "cp310-abi3")?;
     m.add("IMPLEMENTATION", "rust-pyo3")?;
     m.add_class::<State>()?;
     m.add_class::<Kernel>()?;

@@ -4,10 +4,32 @@
  * only implements the count-at-yield and resume-time probe protocol.
  */
 #define PY_SSIZE_T_CLEAN
+#ifndef Py_LIMITED_API
+#define Py_LIMITED_API 0x030A0000
+#endif
+#if Py_LIMITED_API != 0x030A0000
+#error "ProgIter probes require the CPython 3.10 limited API"
+#endif
 #include <Python.h>
 #include <structmember.h>
 #include <stddef.h>
 #include <limits.h>
+
+typedef struct {
+    PyTypeObject *state_type, *int_state_type, *kernel_type;
+} ModuleState;
+
+static void replace_ref(PyObject **slot, PyObject *value) {
+    PyObject *old = *slot;
+    *slot = value;
+    Py_XDECREF(old);
+}
+
+static void free_instance(PyObject *obj) {
+    PyTypeObject *type = Py_TYPE(obj);
+    ((freefunc)PyType_GetSlot(type, Py_tp_free))(obj);
+    Py_DECREF(type);
+}
 
 typedef struct {
     PyObject_HEAD
@@ -15,6 +37,7 @@ typedef struct {
 } State;
 
 static int state_traverse(State *s, visitproc visit, void *arg) {
+    Py_VISIT(Py_TYPE(s));
     Py_VISIT(s->count); Py_VISIT(s->deadline); Py_VISIT(s->finished);
     return 0;
 }
@@ -23,7 +46,7 @@ static int state_clear(State *s) {
     return 0;
 }
 static void state_dealloc(State *s) {
-    PyObject_GC_UnTrack(s); state_clear(s); Py_TYPE(s)->tp_free((PyObject *)s);
+    PyObject_GC_UnTrack(s); state_clear(s); free_instance((PyObject *)s);
 }
 static PyMemberDef state_members[] = {
     {"_iter_idx", T_OBJECT_EX, offsetof(State, count), 0, NULL},
@@ -31,16 +54,17 @@ static PyMemberDef state_members[] = {
     {"finished", T_OBJECT_EX, offsetof(State, finished), 0, NULL},
     {NULL}
 };
-static PyTypeObject StateType = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    .tp_name = "_progiter_probe.NativeState",
-    .tp_basicsize = sizeof(State),
-    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
-    .tp_traverse = (traverseproc)state_traverse,
-    .tp_clear = (inquiry)state_clear,
-    .tp_dealloc = (destructor)state_dealloc,
-    .tp_members = state_members,
-    .tp_new = PyType_GenericNew,
+static PyType_Slot StateType_slots[] = {
+    {Py_tp_traverse, state_traverse},
+    {Py_tp_clear, state_clear},
+    {Py_tp_dealloc, state_dealloc},
+    {Py_tp_members, state_members},
+    {Py_tp_new, PyType_GenericNew},
+    {0, NULL}
+};
+static PyType_Spec StateType_spec = {
+    "_progiter_probe.NativeState", sizeof(State), 0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC, StateType_slots
 };
 
 /* Second state experiment: keep exact machine-sized Python integers in a
@@ -73,7 +97,7 @@ static int number_set(Number *n, PyObject *value) {
             return 0;
         }
     }
-    Py_XSETREF(n->object, Py_NewRef(value)); n->initialized = 1;
+    replace_ref(&n->object, Py_NewRef(value)); n->initialized = 1;
     return 0;
 }
 static PyObject *number_get(Number *n) {
@@ -89,6 +113,7 @@ static PyObject *get_deadline(IntState *s, void *closure) { return number_get(&s
 static int set_count(IntState *s, PyObject *v, void *closure) { return number_set(&s->count, v); }
 static int set_deadline(IntState *s, PyObject *v, void *closure) { return number_set(&s->deadline, v); }
 static int int_state_traverse(IntState *s, visitproc visit, void *arg) {
+    Py_VISIT(Py_TYPE(s));
     Py_VISIT(s->count.object); Py_VISIT(s->deadline.object); Py_VISIT(s->finished);
     return 0;
 }
@@ -98,7 +123,7 @@ static int int_state_clear(IntState *s) {
     return 0;
 }
 static void int_state_dealloc(IntState *s) {
-    PyObject_GC_UnTrack(s); int_state_clear(s); Py_TYPE(s)->tp_free((PyObject *)s);
+    PyObject_GC_UnTrack(s); int_state_clear(s); free_instance((PyObject *)s);
 }
 static PyMemberDef int_state_members[] = {
     {"finished", T_OBJECT_EX, offsetof(IntState, finished), 0, NULL},
@@ -109,17 +134,18 @@ static PyGetSetDef int_state_getset[] = {
     {"_next_measure_idx", (getter)get_deadline, (setter)set_deadline, NULL, NULL},
     {NULL}
 };
-static PyTypeObject IntStateType = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    .tp_name = "_progiter_probe.NativeIntState",
-    .tp_basicsize = sizeof(IntState),
-    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
-    .tp_traverse = (traverseproc)int_state_traverse,
-    .tp_clear = (inquiry)int_state_clear,
-    .tp_dealloc = (destructor)int_state_dealloc,
-    .tp_members = int_state_members,
-    .tp_getset = int_state_getset,
-    .tp_new = PyType_GenericNew,
+static PyType_Slot IntStateType_slots[] = {
+    {Py_tp_traverse, int_state_traverse},
+    {Py_tp_clear, int_state_clear},
+    {Py_tp_dealloc, int_state_dealloc},
+    {Py_tp_members, int_state_members},
+    {Py_tp_getset, int_state_getset},
+    {Py_tp_new, PyType_GenericNew},
+    {0, NULL}
+};
+static PyType_Spec IntStateType_spec = {
+    "_progiter_probe.NativeIntState", sizeof(IntState), 0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC, IntStateType_slots
 };
 
 typedef struct {
@@ -130,6 +156,7 @@ typedef struct {
 } Kernel;
 
 static int kernel_traverse(Kernel *k, visitproc visit, void *arg) {
+    Py_VISIT(Py_TYPE(k));
     Py_VISIT(k->owner); Py_VISIT(k->source); Py_VISIT(k->probe); Py_VISIT(k->one);
     Py_VISIT(k->count_name); Py_VISIT(k->deadline_name); Py_VISIT(k->finished_name);
     return 0;
@@ -140,7 +167,7 @@ static int kernel_clear(Kernel *k) {
     return 0;
 }
 static void kernel_dealloc(Kernel *k) {
-    PyObject_GC_UnTrack(k); kernel_clear(k); Py_TYPE(k)->tp_free((PyObject *)k);
+    PyObject_GC_UnTrack(k); kernel_clear(k); free_instance((PyObject *)k);
 }
 
 static int kernel_init(Kernel *k, PyObject *args, PyObject *kwds) {
@@ -154,8 +181,10 @@ static int kernel_init(Kernel *k, PyObject *args, PyObject *kwds) {
         return -1;
     }
     if (direct) {
-        if (PyObject_TypeCheck(owner, &IntStateType)) direct = 2;
-        else if (!PyObject_TypeCheck(owner, &StateType)) {
+        ModuleState *m = PyType_GetModuleState(Py_TYPE(k));
+        if (!m) return -1;
+        if (PyObject_TypeCheck(owner, m->int_state_type)) direct = 2;
+        else if (!PyObject_TypeCheck(owner, m->state_type)) {
             PyErr_SetString(PyExc_TypeError, "direct kernel requires native state");
             return -1;
         }
@@ -256,7 +285,7 @@ static PyObject *kernel_next(Kernel *k) {
     Py_DECREF(count);
     if (!incremented) { Py_DECREF(item); return hook_error(); }
     if (s) {
-        Py_XSETREF(s->count, incremented);
+        replace_ref(&s->count, incremented);
     } else {
         int ok = PyObject_SetAttr(k->owner, k->count_name, incremented);
         Py_DECREF(incremented);
@@ -278,32 +307,48 @@ static PyMethodDef kernel_methods[] = {
     {"send", (PyCFunction)kernel_send, METH_O, NULL},
     {NULL}
 };
-static PyTypeObject KernelType = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    .tp_name = "_progiter_probe.Kernel",
-    .tp_basicsize = sizeof(Kernel),
-    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,
-    .tp_traverse = (traverseproc)kernel_traverse,
-    .tp_clear = (inquiry)kernel_clear,
-    .tp_dealloc = (destructor)kernel_dealloc,
-    .tp_iter = PyObject_SelfIter,
-    .tp_iternext = (iternextfunc)kernel_next,
-    .tp_methods = kernel_methods,
-    .tp_init = (initproc)kernel_init,
-    .tp_new = PyType_GenericNew,
+static PyType_Slot KernelType_slots[] = {
+    {Py_tp_traverse, kernel_traverse},
+    {Py_tp_clear, kernel_clear},
+    {Py_tp_dealloc, kernel_dealloc},
+    {Py_tp_iter, PyObject_SelfIter},
+    {Py_tp_iternext, kernel_next},
+    {Py_tp_methods, kernel_methods},
+    {Py_tp_init, kernel_init},
+    {Py_tp_new, PyType_GenericNew},
+    {0, NULL}
 };
-static struct PyModuleDef module = {
-    PyModuleDef_HEAD_INIT, "_progiter_probe", "Developer-only native experiment", -1, NULL
+static PyType_Spec KernelType_spec = {
+    "_progiter_probe.Kernel", sizeof(Kernel), 0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC, KernelType_slots
 };
-PyMODINIT_FUNC PyInit__progiter_probe(void) {
-    if (PyType_Ready(&StateType) < 0 || PyType_Ready(&IntStateType) < 0 ||
-        PyType_Ready(&KernelType) < 0) return NULL;
-    PyObject *m = PyModule_Create(&module);
-    if (!m) return NULL;
-    if (PyModule_AddObjectRef(m, "NativeState", (PyObject *)&StateType) < 0 ||
-        PyModule_AddObjectRef(m, "NativeIntState", (PyObject *)&IntStateType) < 0 ||
-        PyModule_AddObjectRef(m, "Kernel", (PyObject *)&KernelType) < 0) {
-        Py_DECREF(m); return NULL;
-    }
-    return m;
+static int module_traverse(PyObject *module, visitproc visit, void *arg) {
+    ModuleState *m = PyModule_GetState(module);
+    Py_VISIT(m->state_type); Py_VISIT(m->int_state_type); Py_VISIT(m->kernel_type);
+    return 0;
 }
+static int module_clear(PyObject *module) {
+    ModuleState *m = PyModule_GetState(module);
+    Py_CLEAR(m->state_type); Py_CLEAR(m->int_state_type); Py_CLEAR(m->kernel_type);
+    return 0;
+}
+static int module_exec(PyObject *module) {
+    ModuleState *m = PyModule_GetState(module);
+    m->state_type = (PyTypeObject *)PyType_FromModuleAndSpec(module, &StateType_spec, NULL);
+    if (!m->state_type) return -1;
+    m->int_state_type = (PyTypeObject *)PyType_FromModuleAndSpec(module, &IntStateType_spec, NULL);
+    if (!m->int_state_type) return -1;
+    m->kernel_type = (PyTypeObject *)PyType_FromModuleAndSpec(module, &KernelType_spec, NULL);
+    if (!m->kernel_type) return -1;
+    if (PyModule_AddObjectRef(module, "NativeState", (PyObject *)m->state_type) < 0 ||
+        PyModule_AddObjectRef(module, "NativeIntState", (PyObject *)m->int_state_type) < 0 ||
+        PyModule_AddObjectRef(module, "Kernel", (PyObject *)m->kernel_type) < 0 ||
+        PyModule_AddStringConstant(module, "PYTHON_ABI", "cp310-abi3") < 0) return -1;
+    return 0;
+}
+static PyModuleDef_Slot module_slots[] = {{Py_mod_exec, module_exec}, {0, NULL}};
+static struct PyModuleDef module = {
+    PyModuleDef_HEAD_INIT, "_progiter_probe", "Developer-only native experiment",
+    sizeof(ModuleState), NULL, module_slots, module_traverse, module_clear, NULL
+};
+PyMODINIT_FUNC PyInit__progiter_probe(void) { return PyModuleDef_Init(&module); }

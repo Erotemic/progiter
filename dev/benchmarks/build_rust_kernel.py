@@ -59,12 +59,13 @@ def main():
     if args.lockfile is not None and not args.lockfile.is_file():
         parser.error('lockfile must exist')
     make_checkout(source, out)
-    suffix = sysconfig.get_config_var('EXT_SUFFIX')
+    # Windows stable-ABI extension names have no ABI tag; on Unix use .abi3.so.
+    suffix = '.pyd' if sys.platform == 'win32' else '.abi3.so'
     target = out / 'progiter' / ('_native' + suffix)
     env = {k: v for k, v in os.environ.items() if not k.startswith('PROGITER_')}
     manifest = {'python': sys.version, 'executable': sys.executable,
                 'implementation': args.implementation, 'binary': target.name,
-                'source_checkout': str(source)}
+                'source_checkout': str(source), 'python_abi': 'cp310-abi3'}
     if args.implementation == 'rust':
         crate = out / 'dev/benchmarks/rust_kernel'
         target_dir = out / 'cargo-target'
@@ -78,6 +79,7 @@ def main():
             cmd.append('--offline')
         if args.lockfile:
             shutil.copy2(args.lockfile, crate / 'Cargo.lock')
+        if (crate / 'Cargo.lock').is_file():
             cmd.append('--locked')
         subprocess.run(cmd, cwd=crate, env=env, check=True)
         filename = ('_native.dll' if sys.platform == 'win32' else
@@ -94,6 +96,13 @@ def main():
         env['PROGITER_BUILD_NATIVE'] = '1'
         subprocess.run([sys.executable, 'setup.py', 'build_ext', '--inplace', '--force'],
                        cwd=out, env=env, check=True)
+        candidates = [p for p in (out / 'progiter').glob('_native*')
+                      if p.name in {'_native.abi3.so', '_native.pyd'}
+                      or (p.name.startswith('_native.abi3-') and p.suffix == '.so')]
+        if len(candidates) != 1:
+            raise RuntimeError(f'Expected a single stable-ABI binary, got {candidates}')
+        target = candidates[0]
+        manifest['binary'] = target.name
         manifest.update(c_source_sha256=sha(out / 'progiter/_native_src/kernel.c'),
                         cc=env.get('CC'), cflags=env.get('CFLAGS'), ldflags=env.get('LDFLAGS'))
     manifest['binary_sha256'] = sha(target)
@@ -110,6 +119,7 @@ assert next(it) == 0
 assert type(p._hot).__module__ == 'progiter._native'
 from progiter import _native
 assert _native.KERNEL_ABI == 1 and _native.IMPLEMENTATION == sys.argv[2]
+assert _native.PYTHON_ABI == 'cp310-abi3'
 assert sum(it) == sum(range(1, 20000)) and p.n == 20000
 ''', str(out), expected], env=env, cwd=out, check=True)
     (out / 'native-build.json').write_text(json.dumps(manifest, indent=2) + '\n')
