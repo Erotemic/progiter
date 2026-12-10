@@ -28,7 +28,7 @@ fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
 }
 
 // Exactly the same implementation source as the 0.27 FFI control.
-#[path = "../../rust_kernel/src/raw.rs"]
+#[path = "../../../../native/rust/src/raw.rs"]
 mod raw;
 
 // The upstream FFI crate also declares `alloc` for convenience APIs. The

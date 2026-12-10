@@ -252,3 +252,22 @@ def test_benchmark_preflight_wrong_identity():
     assert result.returncode == 2
     assert 'native preflight failed' in result.stderr
     assert native.IMPLEMENTATION in result.stderr
+
+
+def test_native_replacement_published_before_python_finalizer():
+    """The old object's decref can execute user code; see the new value."""
+    native = pytest.importorskip('progiter._native')
+    if native.IMPLEMENTATION == 'rust-pyo3':
+        pytest.skip('historical PyO3 borrow-guard control, not the raw FFI contract')
+    s = native.State(0, 100, False)
+    seen = []
+    class Old:
+        def __del__(self):
+            seen.append(s.count)
+            s.deadline = 12
+    s.count = Old()
+    s.count = 10
+    assert seen == [10]
+    assert s.deadline == 12
+    assert list(native.Kernel(s, iter([1]), lambda: None)) == [1]
+    assert s.count == 11

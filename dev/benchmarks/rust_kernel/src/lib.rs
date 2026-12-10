@@ -5,6 +5,7 @@ compile_error!("enable raw-kernel or pyo3-wrapper");
 #[cfg(all(not(feature = "raw-kernel"), feature = "pyo3-wrapper"))]
 mod pyo3_kernel;
 #[cfg(feature = "raw-kernel")]
+#[path = "../../../../native/rust/src/raw.rs"]
 mod raw;
 
 #[cfg(feature = "raw-kernel")]

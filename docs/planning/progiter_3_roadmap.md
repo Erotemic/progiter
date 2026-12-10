@@ -633,6 +633,7 @@ tracked. Avoid a long-lived parallel implementation of the entire library.
 | M9a: Performance investigation | P1 | Repeatable workload matrix, paired timings, pure-Python and developer-only native candidates, deterministic parity checks; see `progiter_3_performance.md`. |
 | M9b: Acceleration integration | P3 | Optional lazily loaded native kernel and slotted Python fallback; measure startup and first-use costs separately. Pilot integration in `progiter_3_native_integration.md`; wheel rollout gated on cross-platform evidence. Not required for 3.0. |
 | M9c/d: Native qualification | P3 | All native code targets CPython 3.10 stable ABI; one cp310-abi3 wheel per platform/architecture. Require symbol audit, installed same-wheel parity across supported Python minors, startup and throughput evidence. Free-threaded Python uses the fallback pending separate abi3t qualification. See `progiter_3_stable_abi.md`. |
+| M10d: Maintained native wheel | P3 | Prefer the qualified speed-profile no_std Rust kernel; pin the dependency graph and FFI source identity, keep C as an independent reference, and qualify installed wheels before publishing. Linux opt-in; pure Python remains default. See `progiter_3_rust_qualification.md`. |
 | M10: Release | P0 gate | Migration guide, compatibility and benchmark reports, executable documentation, packaging verification, and release candidate. |
 
 M0-M4 establish the first compelling improvement for agents. The sequence is a

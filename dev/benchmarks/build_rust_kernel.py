@@ -48,8 +48,8 @@ def make_checkout(source, dest):
     """Copy only source and test inputs, not build outputs or local secrets."""
     dest.mkdir(parents=True, exist_ok=False)
     ignore = shutil.ignore_patterns('__pycache__', '*.pyc', '*.so', '*.pyd', '*.dll',
-                                    '*.dylib', 'target', '*.egg-info', '.pytest_cache')
-    for name in ('progiter', 'tests', 'dev/benchmarks', 'dev/devcheck', 'requirements'):
+                                    '*.dylib', 'target', 'vendor', '_native_licenses', '*.egg-info', '.pytest_cache')
+    for name in ('progiter', 'tests', 'dev/benchmarks', 'dev/devcheck', 'requirements', 'native'):
         if (source / name).is_dir():
             shutil.copytree(source / name, dest / name, ignore=ignore)
     for name in ('setup.py', 'pyproject.toml', 'pytest.ini', 'MANIFEST.in', 'README.rst',
@@ -120,7 +120,7 @@ def main():
     if args.implementation.startswith('rust'):
         modern = args.implementation in MODERN
         crate = out / 'dev/benchmarks' / ('rust_kernel_core' if modern else 'rust_kernel')
-        shared_raw = out / 'dev/benchmarks/rust_kernel/src/raw.rs'
+        shared_raw = out / 'native/rust/src/raw.rs'
         target_dir = out / 'cargo-target'
         env['PYO3_PYTHON'] = sys.executable
         # Avoid silently inheriting a cross-compilation/ABI configuration.
@@ -178,13 +178,13 @@ def main():
                         rust_sources={str(p.relative_to(crate)): sha(p) for p in sorted((crate / 'src').glob('*.rs'))},
                         build_rs_sha256=sha(crate / 'build.rs'),
                         rustflags=env.get('RUSTFLAGS'))
-        if modern:
-            manifest['rust_sources']['../rust_kernel/src/raw.rs'] = sha(shared_raw)
+        if args.implementation != 'rust':
+            manifest['rust_sources']['native/rust/src/raw.rs'] = sha(shared_raw)
         if args.link_map:
             from native_footprint import describe_link_map
             manifest['link_map'] = describe_link_map(out / 'link-map.txt')
     else:
-        env['PROGITER_BUILD_NATIVE'] = '1'
+        env['PROGITER_BUILD_NATIVE'] = 'c'
         subprocess.run([sys.executable, 'setup.py', 'build_ext', '--inplace', '--force'],
                        cwd=out, env=env, check=True)
         candidates = [p for p in (out / 'progiter').glob('_native*')

@@ -35,7 +35,7 @@ urls.Homepage = "https://github.com/Erotemic/progiter"
 include-package-data = true
 # The optional extension is supplied by build_ext, never as source package
 # data (including stale egg-info manifests from an in-place build).
-exclude-package-data.progiter = ["_native*.so", "_native*.pyd"]
+exclude-package-data.progiter = ["_native*.so", "_native*.pyd", "_native_licenses/*", "_native_licenses/**/*"]
 dynamic.dependencies.file = [
   "requirements/runtime.txt",
 ]
@@ -66,6 +66,7 @@ packages.find.where = [
 packages.find.include = [
   "progiter*",
 ]
+packages.find.exclude = ["progiter._native_licenses*"]
 
 [tool.uv]
 exclude-newer = "2026-06-22"

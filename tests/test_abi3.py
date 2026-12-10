@@ -91,18 +91,21 @@ def test_dirty_wheel_builds(tmp_path, native):
     source.mkdir()
     for name in ('setup.py', 'pyproject.toml', 'README.rst', 'LICENSE', 'MANIFEST.in'):
         shutil.copy2(root / name, source / name)
-    for name in ('progiter', 'requirements'):
+    for name in ('progiter', 'requirements', 'native'):
         shutil.copytree(root / name, source / name, ignore=shutil.ignore_patterns(
-            '__pycache__', '*.so', '*.pyd', '*.pyc'))
+            '__pycache__', '*.so', '*.pyd', '*.pyc', 'vendor', 'target', '_native_licenses'))
     stale_names = ('_native.cpython-313-x86_64-linux-gnu.so',
                    '_native.cp313-win_amd64.pyd', '_native.abi3.so', '_native.pyd')
     stale_payload = b'stale extension; must not enter a distribution'
     for name in stale_names:
         (source / 'progiter' / name).write_bytes(stale_payload)
+    notices = source / 'progiter' / '_native_licenses'
+    notices.mkdir()
+    (notices / 'build-provenance.json').write_bytes(stale_payload)
     # Include a stale egg-info manifest as well as stale source files.
     egg = source / 'progiter.egg-info'
     egg.mkdir()
-    (egg / 'SOURCES.txt').write_text(''.join('progiter/' + name + '\n' for name in stale_names))
+    (egg / 'SOURCES.txt').write_text(''.join('progiter/' + name + '\n' for name in stale_names) + 'progiter/_native_licenses/build-provenance.json\n')
     shared_lib = source / 'build' / 'shared-lib'
     stage = source / 'build' / 'shared-stage'
     checker = root / 'dev' / 'benchmarks' / 'check_wheel.py'
@@ -114,6 +117,9 @@ def test_dirty_wheel_builds(tmp_path, native):
             directory.mkdir(parents=True, exist_ok=True)
             for name in stale_names:
                 (directory / name).write_bytes(stale_payload)
+            notices = directory / '_native_licenses'
+            notices.mkdir(exist_ok=True)
+            (notices / 'build-provenance.json').write_bytes(stale_payload)
         dist = tmp_path / ('wheel-' + str(i))
         env = dict(os.environ, PROGITER_BUILD_NATIVE=str(int(with_native)))
         command = [sys.executable, 'setup.py', 'build', '--build-lib', str(shared_lib),
@@ -124,6 +130,8 @@ def test_dirty_wheel_builds(tmp_path, native):
         if with_native:
             args.append('--native')
         subprocess.run(args, check=True, capture_output=True)
+        with zipfile.ZipFile(wheel) as zf:
+            assert not any('/_native_licenses/' in name for name in zf.namelist())
         if with_native:
             # Don't accept a correctly named but stale/non-loadable binary.
             verify = root / 'dev' / 'benchmarks' / 'verify_abi3.py'
@@ -139,4 +147,6 @@ def test_dirty_wheel_builds(tmp_path, native):
     with tarfile.open(archive) as tar:
         names = tar.getnames()
         assert any(name.endswith('/progiter/_native_src/kernel.c') for name in names)
-        assert not any(name.endswith(('.so', '.pyd')) for name in names)
+        assert any(name.endswith('/native/rust/Cargo.lock') for name in names)
+        assert any(name.endswith('/native/rust/src/raw.rs') for name in names)
+        assert not any(name.endswith(('.so', '.pyd')) or '/_native_licenses/' in name for name in names)

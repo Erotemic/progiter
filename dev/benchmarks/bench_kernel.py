@@ -173,19 +173,33 @@ def cold_matrix(checkouts, sizes, repeat, seed, integrated=None, no_site=False):
 
 
 def native_identity(checkout):
-    source = checkout / 'progiter/_native_src/kernel.c'
     binaries = sorted(p for p in (checkout / 'progiter').glob('_native*')
                       if p.suffix in {'.so', '.pyd'})
     module = sys.modules.get('progiter._native')
+    implementation = getattr(module, 'IMPLEMENTATION', None)
+    source = (checkout / 'native/rust/src/raw.rs' if implementation in
+              {'rust-ffi', 'rust-ffi-modern', 'rust-nostd'} else
+              checkout / 'dev/benchmarks/rust_kernel/src/pyo3_kernel.rs' if implementation == 'rust-pyo3' else
+              checkout / 'progiter/_native_src/kernel.c')
     build = checkout / 'native-build.json'
+    if not build.is_file():
+        # Benchmark an unpacked maintained Rust wheel without rebuilding it.
+        build = checkout / 'progiter/_native_licenses/build-provenance.json'
+    metadata = json.loads(build.read_text()) if build.is_file() else None
+    digests = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in binaries}
+    if implementation and metadata and metadata.get('footprint'):
+        recorded = metadata['footprint'].get('binary_sha256')
+        loaded = Path(module.__file__).name
+        if recorded != digests.get(loaded):
+            raise RuntimeError('benchmarked binary differs from its build provenance')
     return {'source_sha256': hashlib.sha256(source.read_bytes()).hexdigest() if source.is_file() else None,
-            'binaries': {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in binaries},
+            'binaries': digests,
             'binary_sizes': {p.name: p.stat().st_size for p in binaries},
             'loaded_binary': getattr(module, '__file__', None),
-            'implementation': getattr(module, 'IMPLEMENTATION', None),
+            'implementation': implementation,
             'kernel_abi': getattr(module, 'KERNEL_ABI', None),
             'python_abi': getattr(module, 'PYTHON_ABI', None),
-            'build': json.loads(build.read_text()) if build.is_file() else None}
+            'build': metadata}
 
 
 def steady(checkout, items, repeat, warmup, seed, full):

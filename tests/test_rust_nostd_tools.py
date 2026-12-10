@@ -32,7 +32,7 @@ def test_minimal_specs(tools):
     assert manifest['profile']['compact']['panic'] == 'abort'
     assert manifest['patch']['crates-io']['pyo3-ffi']['path'] == 'vendor/pyo3-ffi'
     assert set(manifest['profile']) == set(build.MODERN_PROFILES)
-    shared = BENCH / 'rust_kernel_core/src/../../rust_kernel/src/raw.rs'
+    shared = BENCH / 'rust_kernel_core/src/../../../../native/rust/src/raw.rs'
     assert shared.resolve().is_file()
     assert '#![cfg_attr(feature = "no-std", no_std)]' in (BENCH / 'rust_kernel_core/src/lib.rs').read_text()
 

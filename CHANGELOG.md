@@ -6,6 +6,18 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased - ProgIter 3 development]
 
+### Maintained Rust native wheel qualification (M10d)
+* Move the direct FFI kernel to one shared native source, preserve the C
+  reference, and add a Linux-only opt-in Rust ABI3 wheel build. Keep pure
+  Python the default and `PROGITER_BUILD_NATIVE=1` the legacy C alias.
+* Pin the qualified Cargo dependency graph and exact upstream/transformed
+  FFI source hashes; build in isolation, check runtime linkage and smoke
+  test before staging. Copy dependency notices and build provenance into
+  Rust wheels only. Add explicit checked integer arithmetic and a null-slot
+  invariant check; document the raw FFI ownership and fatal panic policy.
+* Qualify the same Rust wheel across CPython minors without publication.
+  See `native/README.md` and `docs/planning/progiter_3_rust_qualification.md`.
+
 ### Minimal-runtime Rust experiment (M10c)
 * Add an isolated no_std raw FFI candidate using a pinned and narrowly
   scoped PyO3 FFI 0.29.0 dependency, with no changes to the iteration algorithm.

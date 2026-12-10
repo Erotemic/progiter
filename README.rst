@@ -24,8 +24,12 @@ Set ``PROGITER_DISABLE_NATIVE=1`` to force the portable Python implementation.
 There are no API changes or mandatory dependencies. See the development
 performance notes in ``docs/planning/progiter_3_native_integration.md``.
 Native builds target the CPython 3.10 stable ABI (``cp310-abi3``); the
-compiler-free wheel and pure-Python fallback remain available. See
-``docs/planning/progiter_3_stable_abi.md`` for qualification and reproduction.
+compiler-free wheel and pure-Python fallback remain available. The maintained
+Rust ``no_std`` accelerator is available as a Linux qualification build with
+``PROGITER_BUILD_NATIVE=rust``; the independent C reference uses
+``PROGITER_BUILD_NATIVE=c`` (``=1`` remains a legacy C alias). See
+``native/README.md`` for build requirements, safety policy, and qualification.
+No native wheel publication is enabled by this development step.
 
 Progress for logs and coding agents
 ----------------------------------

@@ -7,5 +7,5 @@ fn main() {
     assert!(matches!(abi.implementation(), PythonImplementation::CPython));
     assert!(matches!(abi.kind(), PythonAbiKind::Stable(StableAbi::Abi3)));
     assert_eq!((version.major, version.minor), (3, 10), "require cp310-abi3");
-    println!("cargo:rerun-if-changed=../rust_kernel/src/raw.rs");
+    println!("cargo:rerun-if-changed=../../../native/rust/src/raw.rs");
 }
