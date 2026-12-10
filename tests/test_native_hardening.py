@@ -73,7 +73,7 @@ def test_incompatible_binary_falls_back_once(monkeypatch, version):
 def test_native_identity_and_refcount_stress():
     native = pytest.importorskip('progiter._native')
     assert native.KERNEL_ABI == _kernel._KERNEL_ABI, 'rebuild the native extension with --force'
-    assert native.IMPLEMENTATION in {'c', 'rust-pyo3'}
+    assert native.IMPLEMENTATION in {'c', 'rust-pyo3', 'rust-ffi'}
     assert native.PYTHON_ABI == 'cp310-abi3'
     binary = Path(native.__file__).name
     assert binary in {'_native.abi3.so', '_native.pyd'} or (binary.startswith('_native.abi3-') and binary.endswith('.so'))
@@ -183,3 +183,72 @@ def test_import_benchmark_report(tmp_path):
     assert len(samples) == 2
     assert all('progiter.manager' not in row['modules'] for row in samples)
     assert all('progiter._native' not in row['modules'] for row in samples)
+
+
+def test_native_source_mutates_live_state_before_yield():
+    native = pytest.importorskip('progiter._native')
+    s = native.State(0, 5, False)
+    calls = []
+    def source():
+        s.count = 2**63 - 1
+        yield 'overflow'
+        s.count = 2
+        yield 'corrected'
+    def probe():
+        calls.append(s.count)
+        s.deadline = s.count + 1
+    k = native.Kernel(s, source(), probe)
+    assert next(k) == 'overflow' and s.count == 2**63
+    assert next(k) == 'corrected' and s.count == 3
+    assert list(k) == [] and calls == [2**63]
+
+
+def test_native_reentrant_source_call_does_not_poison_outer_iterator():
+    native = pytest.importorskip('progiter._native')
+    s = native.State(0, 100, False)
+    def source():
+        with pytest.raises(ValueError, match='already executing'):
+            next(k)
+        yield 7
+        yield 8
+    k = native.Kernel(s, source(), lambda: None)
+    assert list(k) == [7, 8] and s.count == 2
+
+
+def test_native_keyword_constructor():
+    native = pytest.importorskip('progiter._native')
+    s = native.State(count=0, deadline=100, finished=False)
+    k = native.Kernel(probe=lambda: None, state=s, source=iter([1, 2]))
+    assert list(k) == [1, 2] and s.count == 2
+
+
+def test_benchmark_preflight_missing_binary(tmp_path):
+    import shutil
+    root = Path(__file__).resolve().parents[1]
+    script = root / 'dev/benchmarks/bench_kernel.py'
+    if not script.is_file():
+        pytest.skip('developer benchmark source not installed')
+    checkout = tmp_path / 'checkout'
+    shutil.copytree(root / 'progiter', checkout / 'progiter',
+                    ignore=shutil.ignore_patterns('*.so', '*.pyd', '__pycache__'))
+    result = subprocess.run([sys.executable, str(script), '--checkout', str(checkout),
+                             '--require-native', '--items', '20000'], capture_output=True,
+                            text=True, timeout=30)
+    assert result.returncode == 2
+    assert 'native preflight failed' in result.stderr
+    assert 'build_ext --inplace --force' in result.stderr
+    assert 'ModuleNotFoundError' in result.stderr
+
+
+def test_benchmark_preflight_wrong_identity():
+    native = pytest.importorskip('progiter._native')
+    root = Path(__file__).resolve().parents[1]
+    script = root / 'dev/benchmarks/bench_kernel.py'
+    if not script.is_file():
+        pytest.skip('developer benchmark source not installed')
+    result = subprocess.run([sys.executable, str(script), '--checkout', str(root),
+                             '--expect', 'current=not-' + native.IMPLEMENTATION,
+                             '--items', '20000'], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 2
+    assert 'native preflight failed' in result.stderr
+    assert native.IMPLEMENTATION in result.stderr

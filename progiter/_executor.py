@@ -58,7 +58,7 @@ def _map_arguments(manager: Any, function: Callable[..., _R],
                    ordered_errors: bool, progress_kw: dict[str, Any]) -> Generator[_R, None, None]:
     """One bounded execution engine for both public interfaces.
 
-    In the configured ordered mapper, a source/worker exception occupies its
+    In the configured ordered mapper, a source/submission/worker exception occupies its
     input position. No new jobs are submitted after observing such an error.
     Compatibility and unordered calls retain fail-on-observation semantics.
     """
@@ -98,7 +98,18 @@ def _map_arguments(manager: Any, function: Callable[..., _R],
                         ready[submitted] = (False, error)
                         exhausted = True
                         break
-                    pending[pool.submit(function, *args)] = submitted
+                    try:
+                        future = pool.submit(function, *args)
+                    except Exception as error:
+                        # A submission failure also occupies an input position
+                        # in the configured ordered mapper. Do not discard
+                        # earlier successful results from a borrowed pool.
+                        if not defer_errors:
+                            raise
+                        ready[submitted] = (False, error)
+                        exhausted = True
+                        break
+                    pending[future] = submitted
                     submitted += 1
                 if ready and (not ordered or next_result in ready):
                     index = next_result if ordered else next(iter(ready))

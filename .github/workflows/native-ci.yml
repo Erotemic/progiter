@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       rust_probe:
-        description: Also attempt the experimental abi3 Rust/PyO3 comparison
+        description: Also attempt the experimental abi3 Rust comparison (PyO3 and direct FFI)
         type: boolean
         default: false
 permissions:
@@ -83,6 +83,10 @@ jobs:
           python -m pytest -q -rs tests/test_kernel.py tests/test_native_hardening.py
   rust-probe:
     if: ${{ inputs.rust_probe }}
+    strategy:
+      fail-fast: false
+      matrix:
+        implementation: [rust, rust-ffi]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6.0.2
@@ -95,7 +99,7 @@ jobs:
         shell: bash
         run: |
           rustc -Vv
-          python dev/benchmarks/build_rust_kernel.py --output-dir "$RUNNER_TEMP/progiter-rust"
+          python dev/benchmarks/build_rust_kernel.py --implementation "${{ matrix.implementation }}" --output-dir "$RUNNER_TEMP/progiter-rust"
           python -m abi3audit --strict --assume-minimum-abi3 3.10 "$RUNNER_TEMP/progiter-rust/progiter/_native.abi3.so"
           cd "$RUNNER_TEMP/progiter-rust"
           python -m pytest -q -rs tests/test_kernel.py tests/test_native_hardening.py

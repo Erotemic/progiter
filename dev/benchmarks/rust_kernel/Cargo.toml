@@ -8,6 +8,9 @@ publish = false
 name = "_native"
 crate-type = ["cdylib"]
 
+[features]
+raw-kernel = []
+
 [dependencies]
 pyo3 = { version = "=0.27.2", features = ["extension-module", "abi3-py310"] }
 
@@ -18,4 +21,4 @@ codegen-units = 1
 strip = "debuginfo"
 
 [build-dependencies]
-pyo3-build-config = "=0.27.2"
+pyo3-build-config = { version = "=0.27.2", features = ["resolve-config", "abi3-py310"] }

@@ -69,6 +69,62 @@ else:
 '''
 
 
+# Run in a fresh interpreter before any expensive timing. Import errors are
+# captured explicitly, so a wheel-only build or a stale source binary gives
+# actionable diagnostics rather than an opaque fallback after minutes of work.
+PREFLIGHT = """
+import sys, json, warnings
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import progiter
+assert Path(progiter.__file__).resolve().parent == Path(sys.argv[1]) / 'progiter'
+result = dict(integrated=hasattr(progiter.ProgIter, '_kernel_compatible'),
+              loaded_on_import='progiter._native' in sys.modules,
+              selected=None, implementation=None, python_abi=None,
+              binary=None, error=None, warnings=[])
+if result['integrated']:
+    with warnings.catch_warnings(record=True) as records:
+        warnings.simplefilter('always')
+        p = progiter.ProgIter(range(20000), mode='silent')
+        it = iter(p)
+        try:
+            assert next(it) == 0
+            result['selected'] = type(p._hot).__module__
+        except Exception as error:
+            result['error'] = repr(error)
+        finally:
+            it.close()
+        result['warnings'] = [str(w.message) for w in records]
+    if result['selected'] != 'progiter._native':
+        try:
+            import progiter._native
+        except Exception as error:
+            result['error'] = result['error'] or repr(error)
+    module = sys.modules.get('progiter._native')
+    if module is not None:
+        result['implementation'] = getattr(module, 'IMPLEMENTATION', None)
+        result['python_abi'] = getattr(module, 'PYTHON_ABI', None)
+        result['binary'] = getattr(module, '__file__', None)
+print(json.dumps(result))
+"""
+
+
+def preflight(checkout):
+    return json.loads(subprocess.check_output(
+        [sys.executable, '-I', '-c', PREFLIGHT, str(checkout.resolve())],
+        env=environment(), text=True, timeout=30))
+
+
+def parse_named(values, option):
+    result = {}
+    for entry in values:
+        name, sep, value = entry.partition('=')
+        if not sep or not name or not value or name in result:
+            raise ValueError(f'{option} requires unique NAME=VALUE entries: {entry!r}')
+        result[name] = value
+    return result
+
+
 def environment(disable=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith('PROGITER_')}
     if disable:
@@ -124,6 +180,8 @@ def native_identity(checkout):
     build = checkout / 'native-build.json'
     return {'source_sha256': hashlib.sha256(source.read_bytes()).hexdigest() if source.is_file() else None,
             'binaries': {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in binaries},
+            'binary_sizes': {p.name: p.stat().st_size for p in binaries},
+            'loaded_binary': getattr(module, '__file__', None),
             'implementation': getattr(module, 'IMPLEMENTATION', None),
             'kernel_abi': getattr(module, 'KERNEL_ABI', None),
             'python_abi': getattr(module, 'PYTHON_ABI', None),
@@ -191,6 +249,10 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--checkout', type=Path, default=ROOT)
     p.add_argument('--baseline', type=Path, help='optional unchanged M9a checkout')
+    p.add_argument('--variant', action='append', default=[], metavar='NAME=PATH',
+                   help='additional isolated checkout (repeatable)')
+    p.add_argument('--expect', action='append', default=[], metavar='NAME=IMPLEMENTATION',
+                   help='require a specific native implementation, e.g. current=rust-ffi')
     p.add_argument('--items', type=perf.positive, default=1_000_000)
     p.add_argument('--repeat', type=perf.positive, default=9)
     p.add_argument('--warmup', type=perf.positive, default=2)
@@ -216,10 +278,37 @@ def main():
     checkouts = {'current': a.checkout.resolve()}
     if a.baseline:
         checkouts['baseline'] = a.baseline.resolve()
+    try:
+        variants = parse_named(a.variant, '--variant')
+        expected = parse_named(a.expect, '--expect')
+        if set(variants) & set(checkouts):
+            raise ValueError('variant names must not reuse current or baseline')
+        checkouts.update({name: Path(path).resolve() for name, path in variants.items()})
+        if not set(expected) <= set(checkouts):
+            raise ValueError('--expect names must identify a supplied checkout')
+    except ValueError as error:
+        p.error(str(error))
     for root in checkouts.values():
         if not (root / 'progiter/__init__.py').is_file():
             p.error(f'not a ProgIter checkout: {root}')
-    report = {'schema_version': 1, 'items': a.items, 'repeat': a.repeat, 'warmup': a.warmup,
+    checks = {}
+    if a.require_native or a.require_abi3 or expected:
+        for label, checkout in checkouts.items():
+            try:
+                check = checks[label] = preflight(checkout)
+            except (OSError, subprocess.SubprocessError, ValueError) as error:
+                p.error(f'{label} preflight failed in {checkout}: {error}')
+            require = (a.require_abi3 or label in expected or
+                       (a.require_native and (label != 'baseline' or check['integrated'])))
+            problem = (check['selected'] != 'progiter._native' or check['loaded_on_import']
+                       or (a.require_abi3 and check['python_abi'] != 'cp310-abi3')
+                       or (label in expected and check['implementation'] != expected[label]))
+            if require and problem:
+                p.error(f'{label} native preflight failed in {checkout}: {check}. '
+                        'For C, build the in-place binary with PROGITER_BUILD_NATIVE=1 '
+                        'python setup.py build_ext --inplace --force; a wheel alone '
+                        'does not populate the checkout. For Rust, use build_rust_kernel.py.')
+    report = {'schema_version': 1, 'preflight': checks, 'items': a.items, 'repeat': a.repeat, 'warmup': a.warmup,
               'cold_repeat': a.cold_repeat, 'cold_no_site': a.cold_no_site, 'seed': a.seed, 'steady': {},
               'harness_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     for label, checkout in checkouts.items():
@@ -229,6 +318,10 @@ def main():
         if a.full:
             command.append('--full')
         report['steady'][label] = json.loads(subprocess.check_output(command, env=environment(), text=True))
+    for label, wanted in expected.items():
+        result = report['steady'][label]
+        if result['native_identity']['implementation'] != wanted:
+            p.error(f'{label}: expected {wanted}, got {result["native_identity"]["implementation"]}')
     integrated = {label: 'progiter.python.default' in result['selected']
                   for label, result in report['steady'].items()}
     if a.require_abi3:

@@ -6,6 +6,18 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased - ProgIter 3 development]
 
+### Release audit and Rust experiment (M10a)
+* Keep valid very large iterables usable when Python's len() or a length hint
+  overflows. Unknown totals remain supported; explicit arbitrary-precision
+  totals and usable integer hints are preserved.
+* Deliver ordered mapper submission failures at their input position, just as
+  for worker and source failures. Earlier successful results remain visible.
+* Add an experimental direct-FFI Rust kernel with cp310-abi3, preserving the
+  original PyO3 kernel and production C kernel for comparisons. Add early
+  native benchmark preflight, named comparison variants, implementation and
+  binary identity checks, and additional native parity regressions. The new
+  Rust source requires compilation and qualification before any adoption.
+
 ### Stable ABI native policy (M9d)
 * Prevent stale in-place and staged extension binaries from leaking into
   native or pure-Python wheels and source distributions; validate staged

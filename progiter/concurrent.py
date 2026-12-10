@@ -35,7 +35,7 @@ class ProgressMapper:
             presentation, defaulting to auto or the environment override.
 
     Success counts reflect observed successful futures, not delivery order.
-    Ordered mapping defers source and worker exceptions until their input
+    Ordered mapping defers source, submission and worker exceptions until their input
     position; unordered mapping propagates observed failures immediately.
     Input iterables may be consumed ahead of delivery, within max_pending.
     Running jobs cannot be forcibly cancelled; an owned pool joins them.
@@ -76,7 +76,7 @@ class ProgressMapper:
             # don't introspect map/zip internals or consume an input to count it.
             try:
                 options['total'] = min(len(source) for source in iterables)  # type: ignore[arg-type]
-            except TypeError:
+            except (TypeError, OverflowError):
                 options['total'] = None
         manager = self.manager
         if manager is None:

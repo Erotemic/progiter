@@ -128,7 +128,8 @@ AT_END = '\n'
 
 def _infer_length(iterable: Any) -> int | None:
     """
-    Try and infer the length using the PEP 424 length hint if available.
+    Prefer len(), otherwise use a PEP 424 length hint (which may be an estimate).
+    A source larger than Py_ssize_t remains iterable even if its length overflows.
 
     adapted from click implementation
 
@@ -140,6 +141,8 @@ def _infer_length(iterable: Any) -> int | None:
     """
     try:
         return len(iterable)
+    except OverflowError:
+        return None
     except (AttributeError, TypeError):  # nocover
         try:
             get_hint = type(iterable).__length_hint__
@@ -147,7 +150,7 @@ def _infer_length(iterable: Any) -> int | None:
             return None
         try:
             hint = get_hint(iterable)
-        except TypeError:
+        except (TypeError, OverflowError):
             return None
         if (hint is NotImplemented or
              not isinstance(hint, int) or
