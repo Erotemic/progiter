@@ -81,17 +81,19 @@ def test_multiple_managers_tree():
         pman = manager.ProgressManager()
         with pman:
             prog1 = pman.progiter(range(100), desc=f'P1: max_depth={max_depth}')
-            for i in zip(prog1, range(50)):
+            it1 = iter(prog1)
+            for i in zip(range(50), it1):
                 time.sleep(sleep_time)
                 yield None
 
             if max_depth > 0:
                 yield from _nested_loop(max_depth=max_depth - 1)
 
-            for i in zip(prog1, range(50)):
+            for i in it1:
                 time.sleep(sleep_time)
                 yield None
 
+            assert prog1.n == 100 and prog1.status == 'completed'
             if max_depth > 0:
                 yield from _nested_loop(max_depth=max_depth - 1)
 
@@ -196,10 +198,14 @@ def test_rich_unknown_total_policy_and_throttling(monkeypatch):
 
     monkeypatch.setattr(pman.backend.rich_progress, 'update', counting_update)
     prog = pman.progiter(
-        iter(range(5)), total=None, freq=100, time_thresh=999,
+        (i for i in range(5)), total=None, freq=100, time_thresh=999,
         unknown_total_policy='complete')
     assert list(prog) == [0, 1, 2, 3, 4]
     assert prog._completed == 5
     assert prog.finished is True
+    assert prog.total is None
+    row = pman.backend.rich_progress.tasks[0]
+    assert row.total == 5 and row.completed == 5
+    assert row.fields['progiter_snapshot'].total is None
     # We should not update rich once per item when throttling is active.
     assert len(calls) < 5

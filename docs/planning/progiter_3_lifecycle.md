@@ -1,5 +1,9 @@
 # ProgIter 3: initial lifecycle contract and baseline
 
+**Historical M0/M1 report.** The backend-specific limitations below describe
+that tranche; see [M2 shared engine](progiter_3_shared_engine.md) for current
+backend semantics and validation.
+
 This is the first implementation tranche of [the roadmap](progiter_3_roadmap.md).
 It specifies the measuring `ProgIter` behavior, records the initial baseline,
 and describes the intentional compatibility changes. The standalone and plain

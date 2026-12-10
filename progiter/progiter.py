@@ -81,7 +81,7 @@ import time
 import collections
 from itertools import islice
 from types import TracebackType
-from typing import Any, Callable, Iterable, Iterator, Literal, Type, cast
+from typing import Any, Callable, Iterable, Iterator, Literal, NamedTuple, Type, cast
 
 
 __all__ = [
@@ -93,6 +93,24 @@ default_timer: Callable[[], float] = time.perf_counter
 # A measurment takes place at a given iteration and posixtime.
 Measurement = collections.namedtuple('Measurement', ['idx', 'time'])
 ProgressStatus = Literal['created', 'running', 'completed', 'closed', 'cancelled', 'failed']
+
+
+class _ProgressSnapshot(NamedTuple):
+    """Immutable sampled state; presentation never owns these measurements.
+
+    Counts reflect the current engine count; time and rate reflect the most
+    recent observation. Creating a snapshot does not sample the clock or run
+    user-supplied extra callbacks. The public snapshot API belongs to M5.
+    """
+
+    desc: str
+    status: ProgressStatus
+    completed: int
+    total: int | None
+    initial: int
+    elapsed: float
+    rate: float
+    eta: float | None
 
 
 CLEAR_BEFORE = '\r'
@@ -812,6 +830,10 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
             if hasattr(error, 'add_note'):
                 error.add_note('ProgIter cleanup failed: {!r}'.format(cleanup_error))
 
+    # A live adapter needs a terminal snapshot even when the legacy text
+    # would be identical to the previous line.
+    _always_render_final = False
+
     def _finish(self, status: ProgressStatus) -> None:
         if not self.enabled or self.finished:
             return
@@ -831,7 +853,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
             self._update_eta()
             elapsed_changed = (self._total_seconds != self._display_elapsed if self._microseconds
                                else int(self._total_seconds) != int(self._display_elapsed))
-            if (status != 'completed' or
+            if (self._always_render_final or status != 'completed' or
                     self._iter_idx != self._display_measurement.idx or
                     self._display_template_key != self._message_template_key() or
                     (self.show_times and self.show_eta and self._display_eta != self._est_seconds_left) or
@@ -883,7 +905,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
                     if self._force_next_display or self._iter_idx >= self._next_measure_idx:
                         self._measure_time()
                         if self._force_next_display or self._display_timedelta >= self.time_thresh:
-                            self.display_message()
+                            self._scheduled_display()
         except BaseException as error:
             self._finish_after_exception(error)
             raise
@@ -928,8 +950,14 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         # In the slow path, we don't make any assumption about how long
         # iterations take. So on every iteration we must measure the time
         self._measure_time()
-        if force or (self._display_timedelta >= self.time_thresh):
+        if force:
             self.display_message()
+        elif self._display_timedelta >= self.time_thresh:
+            self._scheduled_display()
+
+    def _scheduled_display(self) -> None:
+        """Automatic display hook, separate from explicit refresh/finalization."""
+        self.display_message()
 
     def step(self, inc: int = 1, force: bool = False) -> None:
         """
@@ -1039,6 +1067,17 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
             self._est_seconds_left = None
         else:
             self._est_seconds_left = remaining / self._iters_per_second
+
+    def _snapshot(self) -> _ProgressSnapshot:
+        self._update_eta()
+        total = self.total
+        return _ProgressSnapshot(
+            desc=self.desc or '', status=self._status,
+            completed=self._iter_idx,
+            total=total if total is not None and total >= 0 else None,
+            initial=self.initial, elapsed=self._total_seconds,
+            rate=self._iters_per_second, eta=self._est_seconds_left,
+        )
 
     def _message_template_key(self) -> tuple[Any, ...]:
         return (self.total, self.chunksize, self.clearline, self.show_percent,
@@ -1167,19 +1206,19 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         from datetime import timedelta
         if self._msg_template_key != self._message_template_key():
             self._update_message_template()
-        self._update_eta()
-        if self._est_seconds_left is None:
+        snapshot = self._snapshot()
+        if snapshot.eta is None:
             eta = '?'
         else:
             if self._microseconds:
-                eta = str(timedelta(seconds=self._est_seconds_left))
+                eta = str(timedelta(seconds=snapshot.eta))
             else:
-                eta = str(timedelta(seconds=int(self._est_seconds_left)))
+                eta = str(timedelta(seconds=int(snapshot.eta)))
 
         if self._microseconds:
-            total = str(timedelta(seconds=self._total_seconds))
+            total = str(timedelta(seconds=snapshot.elapsed))
         else:
-            total = str(timedelta(seconds=int(self._total_seconds)))
+            total = str(timedelta(seconds=int(snapshot.elapsed)))
 
         before, fmtstr, after = self._msg_fmtstr
 
@@ -1191,7 +1230,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
 
         fmtkw = {
             'desc': self.desc,
-            'iter_idx': self._iter_idx,
+            'iter_idx': snapshot.completed,
             'eta': eta,
             'total': total,
             'wall': time.strftime('%Y-%m-%d %H:%M ') + time.tzname[0] if self.show_wall else None,
@@ -1202,19 +1241,19 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         # similar to tqdm.format_meter
         if self.chunksize and self.total:
             fmtkw.update({
-                'percent': self._iter_idx / self.total * 100,
-                'rate': self._iters_per_second * self.chunksize,
-                'rate_format': '4.2f' if self._iters_per_second * self.chunksize > .001 else 'g',
+                'percent': snapshot.completed / self.total * 100,
+                'rate': snapshot.rate * self.chunksize,
+                'rate_format': '4.2f' if snapshot.rate * self.chunksize > .001 else 'g',
             })
         else:
             fmtkw.update({
-                'percent': self._iter_idx / self.total * 100 if self.total is not None and self.total > 0 else 0,
-                'rate': self._iters_per_second,
-                'rate_format': '4.2f' if self._iters_per_second > .001 else 'g',
+                'percent': snapshot.completed / self.total * 100 if self.total is not None and self.total > 0 else 0,
+                'rate': snapshot.rate,
+                'rate_format': '4.2f' if snapshot.rate > .001 else 'g',
             })
         msg = fmtstr.format(**fmtkw)
-        if self._status in {'closed', 'cancelled', 'failed'}:
-            msg = msg.rstrip() + ' [' + self._status + ']'
+        if snapshot.status in {'closed', 'cancelled', 'failed'}:
+            msg = msg.rstrip() + ' [' + snapshot.status + ']'
 
         return before, msg, after
 
@@ -1268,6 +1307,16 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         if self._curr_measurement.idx != self._iter_idx:
             self._measure_time()
 
+        self._render_message()
+        self._display_measurement = self._curr_measurement
+        self._display_template_key = self._message_template_key()
+        self._display_eta = self._est_seconds_left
+        self._display_elapsed = self._total_seconds
+        self._display_timedelta = 0
+        self._force_next_display = False
+
+    def _render_message(self) -> None:
+        """Render the current sample with the legacy text formatter."""
         before, msg, after = self.format_message_parts()
         msg_len = len(msg)  # TODO account for unicode
         if self.clearline:
@@ -1278,12 +1327,6 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         self._prev_msg_len = msg_len
         self._tryflush()
         self._cursor_at_newline = not self.clearline
-        self._display_measurement = self._curr_measurement
-        self._display_template_key = self._msg_template_key
-        self._display_eta = self._est_seconds_left
-        self._display_elapsed = self._total_seconds
-        self._display_timedelta = 0
-        self._force_next_display = False
 
     def _tryflush(self) -> None:
         """ flush to the internal stream """

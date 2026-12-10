@@ -6,6 +6,7 @@ Optional competitors are included only when installed. Refresh policies are
 not equivalent, so these results describe workloads, not a universal ranking.
 """
 import argparse
+import contextlib
 import importlib.metadata
 import json
 import os
@@ -17,7 +18,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from progiter import ProgIter, __version__  # noqa: E402
+from progiter import ProgIter, ProgressManager, __version__  # noqa: E402
 
 
 def consume(iterable):
@@ -34,12 +35,21 @@ def main():
         parser.error('items and repeat must be positive')
     versions = {'progiter': __version__}
     with open(os.devnull, 'w') as stream:
+        managers = {}
+
+        def managed(backend):
+            manager = ProgressManager(backend=backend, stream=stream)
+            managers[backend] = manager
+            return manager.progiter(range(args.items))
+
         cases = {
             'bare': lambda: range(args.items),
             'disabled': lambda: ProgIter(range(args.items), enabled=False),
             'default': lambda: ProgIter(range(args.items), stream=stream),
             'homogeneous': lambda: ProgIter(range(args.items), stream=stream,
                                             homogeneous=True),
+            'manager.plain': lambda: managed('progiter'),
+            'manager.disabled': lambda: managed('none'),
         }
         try:
             from tqdm import tqdm
@@ -57,17 +67,22 @@ def main():
             versions['rich'] = importlib.metadata.version('rich')
             console = Console(file=stream, force_terminal=False)
             cases['rich.track'] = lambda: track(range(args.items), console=console)
+            # Redirect the entire Rich live session as well as task streams.
+            # Before M2 the manager ignores stream; stdout capture keeps the
+            # benchmark machine-readable.
+            cases['manager.rich'] = lambda: managed('rich')
         samples = {name: [] for name in cases}
         order = list(cases)
         rng = random.Random(0)
-        for name in order:
-            consume(cases[name]())
-        for _ in range(args.repeat):
-            rng.shuffle(order)
+        with contextlib.redirect_stdout(stream):
             for name in order:
-                start = time.perf_counter_ns()
                 consume(cases[name]())
-                samples[name].append((time.perf_counter_ns() - start) / args.items)
+            for _ in range(args.repeat):
+                rng.shuffle(order)
+                for name in order:
+                    start = time.perf_counter_ns()
+                    consume(cases[name]())
+                    samples[name].append((time.perf_counter_ns() - start) / args.items)
     medians = {name: statistics.median(values) for name, values in samples.items()}
     print(json.dumps({
         'python': sys.version, 'platform': platform.platform(),

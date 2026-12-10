@@ -11,8 +11,7 @@ Example:
     >>> # xdoctest: +REQUIRES(env:DEMO_PROGRESS)
     >>> print('First a simple example')
     >>> from progiter.manager import ProgressManager
-    >>> import time
-    >>> iterable = range(1000)
+    >>>     >>> iterable = range(1000)
     >>> pman = ProgressManager()
     >>> with pman:
     >>>     for item in pman.progiter(iterable, desc='big loop'):
@@ -68,6 +67,7 @@ import os
 import sys
 import time
 import weakref
+from datetime import timedelta
 from types import TracebackType
 from typing import Any, Iterable, Iterator, Type
 
@@ -220,9 +220,10 @@ def _normalize_progkw(default_progkw: dict[str, Any], verbose: Any, kw: dict[str
     """
     progkw = default_progkw.copy()
     progkw.update(kw)
-    progkw['verbose'] = verbose
-    if verbose == 'auto':
-        progkw['verbose'] = default_progkw.get('verbose', 1)
+    if verbose != 'auto':
+        progkw['verbose'] = verbose
+    else:
+        progkw.setdefault('verbose', None)
     return progkw
 
 
@@ -254,327 +255,222 @@ def _choose_auto_backend(auto_policy: str = 'auto', stream: Any = None, enabled:
 
 
 class ManagedProgIter(ProgIter):
-    """
-    Simple subclass of ProgIter to allowed it to be managed.
-    """
+    """A ProgIter with manager ownership and presentation options."""
 
-    info_text: Any
-    manager: Any
-
-
-    def _set_manager(self, manager: Any) -> None:
-        self.manager = weakref.proxy(manager)
-
-    def update_info(self, text: Any) -> None:
-        if not self.enabled:
-            return None
-        self.info_text = text
-        info_text = getattr(self, 'info_text', None)
-        self.ensure_newline()
-        if info_text is not None:
-            # if self._cursor_at_newline:
-            print('+ --- Info --- +')
-            print(info_text)
-            print('+ ------------ +')
-        # self.display_message()
-        return None
-
-    def update(self, n: int = 1) -> None:
-        if not self.started:
-            self.begin()
-        manager = getattr(self, 'manager', None)
-        if manager is not None:
-            # TODO: vet this, not quite working. The idea is if part of a
-            # progress manager and this is not the "tail" progiter (i.e. it
-            # isn't the only progiter allowed to be clearing newlines) then we
-            # should ensure that the progiter that is allowed to clear the
-            # newline has its ensure_newline method called so we can actually
-            # write our progress without getting clobbered. The ReferenceError
-            # handling below only protects against a stale weak manager proxy;
-            # it does not prove this tail-progiter newline policy is correct.
-            try:
-                if len(manager.prog_iters) and manager.prog_iters[-1] is not self:
-                    manager.prog_iters[-1].ensure_newline()
-            except ReferenceError:
-                ...
-        super().update(n=n)
-
-    def _finish(self, status: ProgressStatus) -> None:
-        try:
-            super()._finish(status)
-        finally:
-            manager = getattr(self, 'manager', None)
-            if manager is not None:
-                try:
-                    manager._deregister_progiter(self)
-                except ReferenceError:
-                    ...
-                except AttributeError:
-                    ...
-
-    def display_message(self) -> None:
-        super().display_message()
-
-
-class RichProgIter:
-    """
-    Ducktypes ManagedProgIter
-
-    TODO: enhance with the ability to have a update info panel that removes
-    the circular reference
-
-    Ignore:
-        from progiter import manager
-        manager.LIVE_PROGRESS_MANAGERS
-        print(len(manager.LIVE_PROGRESS_MANAGERS))
-
-        for v in manager.LIVE_PROGRESS_MANAGERS.values():
-            ...
-
-        from progiter import *  # NOQA
-        for _ in RichProgIter(range(1000)):
-            ...
-
-    Example:
-        >>> # xdoctest: +REQUIRES(module:rich)
-        >>> from progiter.manager import ProgressManager
-        >>> pman = ProgressManager(backend='rich')
-        >>> prog = pman.progiter(iter(range(3)), total=None, unknown_total_policy='complete')
-        >>> assert prog.unknown_total_policy == 'complete'
-        >>> assert list(prog) == [0, 1, 2]
-        >>> assert prog._completed == 3
-        >>> assert pman.backend._active is False
-
-    """
-
-    manager: Any
-    iterable: Any
-    enabled: bool
-    spinner: bool
-    total: int | None
-    desc: Any | None
-    task_id: Any
-    transient: bool
-    extra: Any | None
-    initial: int
-    started: bool
-    finished: bool
-    freq: int
-    time_thresh: float | None
-    unknown_total_policy: str
-    refresh_policy: str
-
-
-    def __init__(self, iterable: Any = None, desc: Any | None = None,
-                 total: int | None = None, freq: int = 1, initial: int = 0,
-                 eta_window: int = 64, clearline: bool = True, adjust: bool = True,
-                 time_thresh: float | None = 2.0, show_times: bool = True,
-                 show_wall: bool = False, enabled: bool = True,
-                 verbose: Any | None = None, stream: Any | None = None,
-                 chunksize: Any | None = None, rel_adjust_limit: float = 4.0,
-                 transient: bool = False, manager: Any | None = None,
-                 spinner: bool = False, unknown_total_policy: str = 'complete',
-                 refresh_policy: str = 'auto', _self_managed: bool = False,
-                 **kwargs: Any) -> None:
-
-        unhandled = {
-            'eta_window', 'clearline', 'adjust', 'time_thresh', 'show_times',
-            'show_wall', 'stream', 'chunksize', 'rel_adjust_limit',
-        }
-        # kwargs = udict(kwargs) - unhandled
-        kwargs = {k: v for k, v in kwargs.items() if k not in unhandled}
-
-        if manager is None:
-            manager = _RichProgIterManager()
-            self._self_managed = True
-        else:
-            manager = weakref.proxy(manager)
-            self._self_managed = bool(_self_managed)
-
-        if verbose is None:
-            verbose = 1
-
-        if not verbose:
-            enabled = False
-
-        self.manager = manager
-        self.iterable = iterable
-        self.enabled = enabled
-        self.spinner = spinner
-        if total is None:
-            try:
-                total = len(iterable)
-            except Exception:
-                ...
-        self.total = total
-        self.desc = desc
-        self.initial = initial
+    def __init__(self, *args: Any, manager: Any = None,
+                 transient: bool = False, spinner: bool = False,
+                 unknown_total_policy: str = 'complete',
+                 refresh_policy: str = 'auto', **kwargs: Any) -> None:
         self.transient = transient
-        self.extra = None
-        self.started = False
-        self.finished = False
-        self._removed = False
-        self._completed = initial
-        self._displayed_completed = initial
-        self._pending_advance = 0
-        self._last_flush_time = time.monotonic()
-        self.freq = max(int(freq or 1), 1)
-        self.time_thresh = time_thresh
-        if self.time_thresh is not None:
-            self.time_thresh = max(float(self.time_thresh), 0.0)
+        self.spinner = spinner
         self.unknown_total_policy = _coerce_choice(
             unknown_total_policy, {'complete', 'keep'}, 'unknown_total_policy')
         self.refresh_policy = _coerce_choice(
             'throttle' if refresh_policy == 'auto' else refresh_policy,
             {'throttle', 'eager', 'manual'}, 'refresh_policy')
-
-        addtask_kw = {}
-        if desc is not None:
-            addtask_kw['description'] = desc
-        else:
-            addtask_kw['description'] = ''
-        addtask_kw['total'] = self.total
-        if initial:
-            addtask_kw['completed'] = initial
-
-        if self.enabled:
-            self.task_id = self.manager.rich_progress.add_task(**addtask_kw)
-        else:
-            self.task_id = None
-
-    def start(self) -> Any:
-        return self.begin()
-
-    def stop(self) -> Any:
-        return self.end()
-
-    def begin(self) -> Any:
-        if not self.started:
-            if self._self_managed:
-                self.manager.start()
-            self.started = True
-        return self
-
-    def _should_flush(self, force: bool = False) -> bool:
-        if force:
-            return True
-        if self.refresh_policy == 'manual':
-            return False
+        if kwargs.get('time_thresh', 2.0) is None:
+            kwargs['time_thresh'] = 0.0
+        if 'mininterval' in kwargs and kwargs['mininterval'] is None:
+            kwargs['mininterval'] = 0.0
+        super().__init__(*args, **kwargs)
         if self.refresh_policy == 'eager':
-            return True
-        if self._pending_advance < self.freq:
-            return False
-        if self.time_thresh is None:
-            return True
-        return (time.monotonic() - self._last_flush_time) >= self.time_thresh
+            self.adjust = False
+            self.freq = self._initial_freq = 1
+            self.time_thresh = 0.0
+        self.manager = manager
+        self.info_text = None
+        if manager is not None and self.enabled:
+            manager._register_progiter(self)
 
-    def _flush(self, force: bool = False, refresh: bool = False) -> None:
-        if not self.enabled or self._removed or not self._pending_advance:
-            return None
-        if not self._should_flush(force=force):
-            return None
-        advance = self._pending_advance
-        self._pending_advance = 0
-        self._displayed_completed += advance
-        self._last_flush_time = time.monotonic()
-        self.manager.rich_progress.update(
-            self.task_id, advance=advance, refresh=bool(refresh or force))
-        return None
+    def _set_manager(self, manager: Any) -> None:
+        self.manager = manager
+        if self.enabled:
+            manager._register_progiter(self)
 
-    def _finalize_unknown_total(self) -> None:
-        if not self.enabled or self._removed or self.total is not None:
-            return None
-        if self.unknown_total_policy == 'complete':
-            self.manager.rich_progress.update(
-                self.task_id, total=self._completed, completed=self._completed)
-        return None
+    def begin(self) -> ProgIter:
+        if self.enabled and not self.finished and self.manager is not None:
+            self.manager._register_progiter(self)
+        return super().begin()
 
-    def end(self) -> Any:
-        if not self.finished:
-            self._flush(force=True, refresh=True)
-            if not self.transient:
-                self._finalize_unknown_total()
-            if self.transient:
-                self.remove()
-            self.finished = True
-            try:
-                self.manager._deregister_progiter(self)
-            except ReferenceError:
-                ...
-            except AttributeError:
-                ...
-        if self._self_managed:
-            try:
-                self.manager.stop()
-            except ReferenceError:
-                ...
-        return self
-
-    def update(self, n: int = 1) -> None:
-        if not self.started:
-            self.begin()
-        self._completed += n
-        self._pending_advance += n
-        self._flush()
-        return None
-
-    step = update
-
-    def __iter__(self) -> Iterator[Any]:
-        if not self.enabled:
-            self.begin()
-            try:
-                yield from self.iterable
-            finally:
-                self.end()
+    def _scheduled_display(self) -> None:
+        if self.refresh_policy == 'manual':
+            self._force_next_display = False
         else:
-            self.start()
-            try:
-                for item in self.iterable:
-                    yield item
-                    self.update(1)
-            finally:
-                self.stop()
+            super()._scheduled_display()
+
+    def update_info(self, text: Any) -> None:
+        if self.enabled and text is not None:
+            self.info_text = text
+            self.ensure_newline()
+            self._write(f'+ --- Info --- +\n{text}\n+ ------------ +\n')
+            self._tryflush()
+
+    def _finish(self, status: ProgressStatus) -> None:
+        if not self.enabled or self.finished:
+            return
+        try:
+            super()._finish(status)
+        finally:
+            if self.finished:
+                try:
+                    self._finish_presentation()
+                finally:
+                    if self.manager is not None:
+                        self.manager._deregister_progiter(self)
+
+    def _finish_presentation(self) -> None:
+        pass
+
+    def _render_message(self) -> None:
+        manager = self.manager
+        if manager is not None:
+            for other in manager.prog_iters:
+                if other is not self and other.stream is self.stream:
+                    other.ensure_newline()
+        super()._render_message()
 
     def remove(self) -> None:
-        """
-        Remove this progress task from its rich manager
-        """
-        if self.enabled and not self._removed:
-            self._flush(force=True, refresh=True)
-            self.manager.rich_progress.remove_task(self.task_id)
-            self._removed = True
-        return None
+        """Close a task. Plain output that has been emitted cannot be removed."""
+        self.close()
+
+
+class RichProgIter(ManagedProgIter):
+    """The shared ProgIter engine presented by an optional Rich live display.
+
+    Rich task counts, rates, elapsed time and status are display-only copies of
+    engine snapshots. Rich's own speed estimator is not authoritative.
+    """
+
+    _always_render_final = True
+
+    def __init__(self, iterable: Iterable[Any] | None = None, desc: str | None = None,
+                 total: int | None = None, freq: int = 1, initial: int = 0,
+                 eta_window: int | None = 64, clearline: bool = True, adjust: bool = True,
+                 time_thresh: float | None = 2.0, show_times: bool = True,
+                 show_wall: bool = False, enabled: bool = True,
+                 verbose: int | None = None, stream: Any = None,
+                 chunksize: int | None = None, rel_adjust_limit: float = 4.0,
+                 transient: bool = False, manager: Any = None,
+                 spinner: bool = False, unknown_total_policy: str = 'complete',
+                 refresh_policy: str = 'auto', _self_managed: bool = False,
+                 **kwargs: Any) -> None:
+        # Retain the historical positional argument order of this adapter.
+        if manager is None:
+            manager = _RichProgIterManager(stream=kwargs.get('file', stream))
+        self.task_id = None
+        self._rich_display = None
+        self._rich_total = None
+        self._removed = False
+        super().__init__(
+            iterable=iterable, desc=desc, total=total, freq=freq, initial=initial,
+            eta_window=eta_window, clearline=clearline, adjust=adjust,
+            time_thresh=time_thresh, show_times=show_times, show_wall=show_wall,
+            enabled=enabled, verbose=verbose, stream=stream, chunksize=chunksize,
+            rel_adjust_limit=rel_adjust_limit, transient=transient, manager=manager,
+            spinner=spinner, unknown_total_policy=unknown_total_policy,
+            refresh_policy=refresh_policy, **kwargs)
+
+    @property
+    def _completed(self) -> int:
+        # Compatibility with the old private counter; no independent state.
+        return self.n
+
+    def _render_message(self) -> None:
+        if self._removed:
+            return
+        snapshot = self._snapshot()
+        manager = self.manager
+        manager._start_display()
+        display = manager.rich_progress
+        total = snapshot.total
+        if (total is None and snapshot.status == 'completed' and
+                self.unknown_total_policy == 'complete'):
+            total = snapshot.completed
+        extra = self._extra_fn() if self._extra_fn is not None else self.extra
+        description = ' '.join(str(v) for v in (snapshot.desc, extra) if v)
+        # Rich update(total=None) means keep the previous total. Recreate the
+        # presentation row on a known-to-unknown transition using public APIs.
+        if self.task_id is not None and (self._rich_display is not display or
+                                          (total is None and self._rich_total is not None)):
+            self._rich_display.remove_task(self.task_id)
+            self.task_id = None
+        fields = {'progiter_snapshot': snapshot, 'progiter_chunksize': self.chunksize,
+                  'progiter_show_percent': self.show_percent,
+                  'progiter_show_rate': self.show_times and self.show_rate,
+                  'progiter_show_eta': self.show_times and self.show_eta,
+                  'progiter_show_total': self.show_times and self.show_total}
+        if self.task_id is None:
+            self.task_id = display.add_task(description, total=total,
+                                            completed=snapshot.completed, **fields)
+            self._rich_display = display
+        else:
+            display.update(self.task_id, total=total, completed=snapshot.completed,
+                           description=description, **fields)
+        self._rich_total = total
+        if snapshot.status != 'running':
+            display.stop_task(self.task_id)
+
+    def _finish_presentation(self) -> None:
+        if self.transient:
+            self._remove_row()
+
+    def refresh(self, nolock: bool = False) -> None:
+        if self.enabled and not self.finished:
+            super().refresh(nolock=nolock)
+            current = _get_current_rich_manager()
+            if current is not None and current.rich_progress is self._rich_display:
+                current.live_context.refresh()
+
+    def _remove_row(self) -> None:
+        if self.task_id is not None:
+            self._rich_display.remove_task(self.task_id)
+            self.task_id = None
+        self._removed = True
+
+    def remove(self) -> None:
+        self._remove_row()
+        self.close()
+
+    def reset(self, total: int | None = None) -> None:
+        super().reset(total=total)
+        self._remove_row()
+        self._removed = False
+        self._rich_display = None
+        self._rich_total = None
 
     def update_info(self, text: Any) -> None:
         if self.enabled:
-            # FIXME: remove circular reference
-            try:
-                self.manager.update_info(text)
-            except ReferenceError:
-                ...
-        return None
+            self.manager.update_info(text)
 
     def ensure_newline(self) -> None:
-        ...
+        pass
 
-    def set_postfix_str(self, text: str, refresh: bool = True) -> None:
-        self.extra = text
-        parts = [self.desc] if self.desc is not None else []
-        if self.extra is not None:
-            parts.append(self.extra)
-        if self.enabled and not self._removed:
-            description = ' '.join(parts)
-            self._flush(force=refresh, refresh=refresh)
-            self.manager.rich_progress.update(
-                self.task_id, description=description, refresh=refresh)
-        return None
-
-    set_postfix = set_postfix_str
-    set_extra = set_postfix_str
+    def _tryflush(self) -> None:
+        pass
 
 
 class BaseProgIterManager:
+    def _register_progiter(self, prog: Any) -> None:
+        if prog not in self.prog_iters:
+            self.prog_iters.append(prog)
+
+    def _deregister_progiter(self, prog: Any) -> None:
+        self.prog_iters = [p for p in self.prog_iters if p is not prog and not p.finished]
+
+    def _close_tasks(self, error: BaseException | None = None) -> None:
+        first_error = None
+        for prog in list(self.prog_iters):
+            try:
+                if error is None:
+                    prog.close()
+                else:
+                    prog._finish_after_exception(error)
+            except BaseException as cleanup_error:
+                if first_error is None:
+                    first_error = cleanup_error
+        if first_error is not None:
+            raise first_error
+
     def new(self, *args: Any, **kw: Any) -> Any:
         return getattr(self, 'progiter')(*args, **kw)
 
@@ -594,7 +490,14 @@ class BaseProgIterManager:
         return self.start()
 
     def __exit__(self, exc_type: Type[BaseException] | None = None, exc_val: BaseException | None = None, exc_tb: TracebackType | None = None) -> Any:
-        return self.stop(exc_type=exc_type, exc_val=exc_val, exc_tb=exc_tb)
+        try:
+            self.stop(exc_type=exc_type, exc_val=exc_val, exc_tb=exc_tb)
+        except BaseException as cleanup_error:
+            if exc_val is None:
+                raise
+            if hasattr(exc_val, 'add_note'):
+                exc_val.add_note(f'ProgressManager cleanup failed: {cleanup_error!r}')
+        return False
 
 
 
@@ -637,53 +540,46 @@ class _RichProgIterManager(BaseProgIterManager):
         self.live_context = None
         self._is_main_manager = None
 
+        self.stream = kwargs.get('file', kwargs.get('stream'))
         self.setup_rich()
         self._active = False
         self._stacked = False
+        self._explicit_active = False
+        self._stopping = False
 
         self.default_progkw = dict({
-            'verbose': kwargs.pop('verbose', 1),
+            'verbose': kwargs.pop('verbose', None),
             'unknown_total_policy': kwargs.pop('unknown_total_policy', 'complete'),
             'refresh_policy': kwargs.pop('refresh_policy', 'auto'),
         })
         self.default_progkw.update(kwargs)
 
-    # Can we make this work?
-    # def __del__(self):
-    #     if self._active:
-    #         self.stop()
-
     def _deregister_progiter(self, prog: Any) -> None:
-        self.prog_iters = [p for p in self.prog_iters if p is not prog and not p.finished]
+        super()._deregister_progiter(prog)
+        if (self._active and not self._explicit_active and not self._stopping
+                and not any(p.started and not p.finished for p in self.prog_iters)):
+            self._stop_display()
 
     def _ensure_attached(self) -> None:
-        if self.rich_progress is None:
-            self.setup_rich()
-        elif not self._is_main_manager and not self._active and _get_current_rich_manager() is None:
-            self.setup_rich()
+        if not self._active:
+            current = _get_current_rich_manager()
+            if (self.rich_progress is None or
+                    (current is not None and current.rich_progress is not self.rich_progress) or
+                    (current is None and not self._is_main_manager)):
+                self.setup_rich()
 
     def progiter(self, iterable: Iterable[Any] | None = None, total: int | None = None,
                  desc: Any | None = None, transient: bool = False,
                  spinner: bool = False, verbose: Any = 'auto', **kw: Any) -> Any:
-        self._ensure_attached()
-        # Fixme remove circular ref
-        # Historical note: keep avoiding assignment onto rich_progress.pman;
-        # ownership now stays on the manager / progiter objects.
-        # self.rich_progress.pman = self
-        was_active = self._active
-        if not was_active:
-            self.start()
-        self.prog_iters = [p for p in self.prog_iters if not p.finished]
         progkw = _normalize_progkw(self.default_progkw, verbose, kw)
-        prog = RichProgIter(
+        if not self.enabled:
+            progkw['enabled'] = False
+        return RichProgIter(
             manager=self, iterable=iterable, total=total, desc=desc,
-            transient=transient, spinner=spinner,
-            _self_managed=not was_active, **progkw)
-        self.prog_iters.append(prog)
-        return prog
+            transient=transient, spinner=spinner, **progkw)
 
     def setup_rich(self) -> None:
-        rich = __import__('rich')
+        __import__('rich')
         rich_progress_mod = __import__('rich.progress', fromlist=[''])
         rich_console_mod = __import__('rich.console', fromlist=[''])
         rich_live_mod = __import__('rich.live', fromlist=[''])
@@ -691,12 +587,9 @@ class _RichProgIterManager(BaseProgIterManager):
         Group = rich_console_mod.Group
         Live = rich_live_mod.Live
         BarColumn = rich_progress_mod.BarColumn
-        TextColumn = rich_progress_mod.TextColumn
         richProgress = rich_progress_mod.Progress
-        SpinnerColumn = rich_progress_mod.SpinnerColumn
         ProgressColumnBase: Any = rich_progress_mod.ProgressColumn
         Text = rich_progress_mod.Text
-        # from rich.style import Style
 
         current = _get_current_rich_manager()
         if current is not None and current is not self:
@@ -708,42 +601,48 @@ class _RichProgIterManager(BaseProgIterManager):
         else:
             self._is_main_manager = True
 
-            class ProgressRateColumn(ProgressColumnBase):
-                """Renders human readable transfer speed."""
+            class SnapshotColumn(ProgressColumnBase):
+                """Display only the authoritative engine sample."""
+
+                def __init__(self, field: str) -> None:
+                    super().__init__()
+                    self.field = field
 
                 def render(self, task: Any) -> Any:
-                    """Show progress speed speed."""
-                    _iters_per_second = task.finished_speed or task.speed
-                    if _iters_per_second is not None:
-                        rate_format = '4.2f' if _iters_per_second > .001 else 'g'
-                        fmt = '{:' + rate_format + '} Hz'
-                        text = fmt.format(_iters_per_second)
-                    else:
-                        text = '?'
-                    # style = Style(color="red")
-                    style = 'progress.data.speed'
-                    renderable = Text(text, style=style)
-                    return renderable
+                    snap = task.fields.get('progiter_snapshot')
+                    if snap is None:
+                        return Text('')
+                    if self.field == 'description':
+                        return Text(task.description)
+                    if self.field == 'status':
+                        return Text(snap.status)
+                    if self.field == 'percent' and task.fields['progiter_show_percent']:
+                        if snap.total is not None and snap.total > 0:
+                            return Text(f'{100 * snap.completed / snap.total:.0f}%')
+                        return Text('')
+                    if self.field == 'rate' and task.fields['progiter_show_rate']:
+                        rate = snap.rate * (task.fields['progiter_chunksize'] or 1)
+                        return Text(f'{rate:.2f} Hz' if rate > .001 else f'{rate:g} Hz')
+                    if self.field == 'eta' and task.fields['progiter_show_eta']:
+                        return Text('eta=' + ('?' if snap.eta is None else str(timedelta(seconds=int(snap.eta)))))
+                    if self.field == 'elapsed' and task.fields['progiter_show_total']:
+                        return Text('total=' + str(timedelta(seconds=int(snap.elapsed))))
+                    return Text('')
 
             self.rich_progress = richProgress(
-                TextColumn("{task.description}"),
-                SpinnerColumn(),
+                SnapshotColumn('description'),
                 BarColumn(),
-                "[progress.percentage]{task.percentage:>3.0f}%",
+                SnapshotColumn('percent'),
                 rich_progress_mod.MofNCompleteColumn(),
-                # rich.progress.TransferSpeedColumn(),
-                ProgressRateColumn(),
-                'eta',
-                rich_progress_mod.TimeRemainingColumn(),
-                'total',
-                rich_progress_mod.TimeElapsedColumn(),
+                SnapshotColumn('rate'),
+                SnapshotColumn('eta'),
+                SnapshotColumn('elapsed'),
+                SnapshotColumn('status'),
             )
             self.info_panel = None
-            self.progress_group = Group(
-                # self.info_panel,
-                self.rich_progress,
-            )
-            self.live_context = Live(self.progress_group)
+            self.progress_group = Group(self.rich_progress)
+            console = None if self.stream is None else rich_console_mod.Console(file=self.stream)
+            self.live_context = Live(self.progress_group, console=console)
 
     def update_info(self, text: Any) -> None:
         if self.enabled:
@@ -760,7 +659,7 @@ class _RichProgIterManager(BaseProgIterManager):
                 self.info_panel.renderable = text
         return None
 
-    def start(self) -> Any:
+    def _start_display(self) -> None:
         if self.enabled and not self._active:
             self._ensure_attached()
             if self._is_main_manager:
@@ -768,22 +667,36 @@ class _RichProgIterManager(BaseProgIterManager):
                 _push_current_rich_manager(self)
                 self._stacked = True
             self._active = True
+
+    def start(self) -> Any:
+        self._explicit_active = True
+        self._start_display()
         return self
 
-    def stop(self, **kw: Any) -> Any:
-        ret = None
-        if self.enabled and self._active:
-            if not kw:
-                kw = {'exc_type': None, 'exc_val': None, 'exc_tb': None}
+    def _stop_display(self, **kw: Any) -> Any:
+        if not self._active:
+            return None
+        if not kw:
+            kw = {'exc_type': None, 'exc_val': None, 'exc_tb': None}
+        try:
             if self._is_main_manager:
-                try:
-                    ret = self.live_context.__exit__(**kw)
-                finally:
-                    if self._stacked:
-                        _pop_current_rich_manager(self)
-                        self._stacked = False
+                return self.live_context.__exit__(**kw)
+        finally:
+            if self._stacked:
+                _pop_current_rich_manager(self)
+                self._stacked = False
             self._active = False
-        return ret
+
+    def stop(self, **kw: Any) -> None:
+        self._stopping = True
+        try:
+            self._close_tasks(kw.get('exc_val'))
+        finally:
+            try:
+                self._stop_display(**kw)
+            finally:
+                self._explicit_active = False
+                self._stopping = False
 
 
 class _ProgIterManager(BaseProgIterManager):
@@ -808,35 +721,29 @@ class _ProgIterManager(BaseProgIterManager):
         self.prog_iters = []
         self._active = False
 
-    def _deregister_progiter(self, prog: Any) -> None:
-        self.prog_iters = [p for p in self.prog_iters if p is not prog and not p.finished]
-
     def progiter(self, iterable: Iterable[Any] | None = None, total: int | None = None,
                  desc: Any | None = None, transient: bool = False,
                  spinner: bool = False, verbose: Any = 'auto', **kw: Any) -> Any:
         progkw = _normalize_progkw(self.default_progkw, verbose, kw)
-        self.prog_iters = [p for p in self.prog_iters if not p.finished]
-        if True:
-            # Change all other - now outer - progiters to verbose=3 mode
+        prog = ManagedProgIter(iterable, total=total, desc=desc, transient=transient,
+                               spinner=spinner, **progkw)
+        if prog.enabled:
             for other in self.prog_iters:
-                other.ensure_newline()
-                if other.enabled:
+                if other.stream is prog.stream:
+                    other.ensure_newline()
                     other.clearline = False
-                    other.adjust = False
-                    other.freq = 1
-        prog = ManagedProgIter(iterable, total=total, desc=desc, **progkw)
         prog._set_manager(self)
-        self.prog_iters.append(prog)
         return prog
+
+    def stop(self, **kw: Any) -> None:
+        self._close_tasks(kw.get('exc_val'))
 
     def update_info(self, text: Any) -> None:
         if self.enabled:
             self.prog_iters = [p for p in self.prog_iters if not p.finished]
             if len(self.prog_iters) == 0:
-                # if self._cursor_at_newline:
-                print('+ --- Info --- +')
-                print(text)
-                print('+ ------------ +')
+                stream = self.default_progkw.get('file', self.default_progkw.get('stream'))
+                print(f'+ --- Info --- +\n{text}\n+ ------------ +', file=stream)
             else:
                 self.prog_iters[0].update_info(text)
         return None
@@ -1017,16 +924,16 @@ class ProgressManager(BaseProgIterManager):
         else:
             backend = _coerce_choice(backend, {'rich', 'progiter', 'none'}, 'backend')
 
+        if not enabled:
+            backend = 'none'
+        if 'measure' in kwargs and backend != 'none':
+            raise ValueError("measure is only supported with backend='none'")
         if backend == 'none':
             self.backend = _NullProgIterManager(**kwargs)
         elif backend == 'rich':
             self.backend = _RichProgIterManager(**kwargs)
         elif backend == 'progiter':
-            if not enabled:
-                self.backend = _NullProgIterManager(**kwargs)
-                backend = 'none'
-            else:
-                self.backend = _ProgIterManager(**kwargs)
+            self.backend = _ProgIterManager(**kwargs)
         else:
             raise KeyError(backend)
 
@@ -1083,27 +990,13 @@ class ProgressManager(BaseProgIterManager):
 
 
 class _NullProgIterManager(BaseProgIterManager):
-    """
-    Disabled backend that avoids output and backend imports.
-
-    Example:
-        >>> from progiter.manager import ProgressManager
-        >>> pman = ProgressManager(backend='auto', enabled=False)
-        >>> assert pman.backend_key == 'none'
-        >>> assert list(pman.progiter(range(3))) == [0, 1, 2]
-        >>> assert pman.update_info('ignored') is None
-    """
-
-    enabled: bool
-    default_progkw: dict[str, Any]
-    prog_iters: list[Any]
-    _is_main_manager: Any
-
+    """No-output backend; disabled by default, optionally measures silently."""
 
     enabled = False
     _is_main_manager = False
 
     def __init__(self, **kwargs: Any) -> None:
+        self.measure = bool(kwargs.pop('measure', False)) and kwargs.get('enabled', True)
         self.default_progkw = kwargs.copy()
         self.prog_iters = []
         self._active = False
@@ -1112,105 +1005,32 @@ class _NullProgIterManager(BaseProgIterManager):
                  desc: Any | None = None, transient: bool = False,
                  spinner: bool = False, verbose: Any = 'auto', **kw: Any) -> Any:
         progkw = _normalize_progkw(self.default_progkw, verbose, kw)
-        prog = _NullProgIter(
+        progkw['enabled'] = self.measure and progkw.get('enabled', True)
+        return _NullProgIter(
             iterable=iterable, total=total, desc=desc, transient=transient,
             spinner=spinner, manager=self, **progkw)
-        return prog
 
     def update_info(self, text: Any) -> None:
-        return None
+        pass
 
-    def _deregister_progiter(self, prog: Any) -> None:
-        return None
-
-
-class _NullProgIter:
-    """
-    Cheap no-op progress iterator used when a manager is disabled.
-
-    Example:
-        >>> from progiter.manager import _NullProgIter
-        >>> prog = _NullProgIter(range(3))
-        >>> assert list(prog) == [0, 1, 2]
-        >>> assert prog.finished is True
-        >>> assert prog.update_info('ignored') is None
-    """
-
-    iterable: Any
-    desc: Any | None
-    total: int | None
-    initial: int
-    transient: bool
-    manager: Any | None
-    spinner: bool
-    enabled: bool
-    started: bool
-    finished: bool
-    extra: Any | None
+    def stop(self, **kw: Any) -> None:
+        self._close_tasks(kw.get('exc_val'))
 
 
-    def __init__(self, iterable: Any = None, desc: Any | None = None,
-                 total: int | None = None, initial: int = 0,
-                 transient: bool = False, manager: Any | None = None,
-                 spinner: bool = False, **kwargs: Any) -> None:
-        self.iterable = () if iterable is None else iterable
-        self.desc = desc
-        if total is None and iterable is not None:
-            try:
-                total = len(iterable)
-            except Exception:
-                total = None
-        self.total = total
-        self.initial = initial
-        self._completed = initial
-        self.transient = transient
-        self.manager = manager
-        self.spinner = spinner
-        self.enabled = False
-        self.started = False
-        self.finished = False
-        self.extra = None
+class _NullProgIter(ManagedProgIter):
+    """A shared engine with no output; disabled iteration is a pass-through."""
 
-    def __iter__(self) -> Iterator[Any]:
-        self.begin()
-        try:
-            for item in self.iterable:
-                yield item
-        finally:
-            self.end()
+    def __init__(self, *args: Any, enabled: bool = False, **kwargs: Any) -> None:
+        super().__init__(*args, enabled=enabled, **kwargs)
 
-    def begin(self) -> Any:
-        self.started = True
-        return self
+    def _render_message(self) -> None:
+        self._update_eta()
 
-    start = begin
-
-    def end(self) -> Any:
-        self.finished = True
-        return self
-
-    stop = end
-
-    def update(self, n: int = 1) -> None:
-        self.begin()
-        self._completed += n
-        return None
-
-    step = update
-
-    def remove(self) -> None:
-        self.finished = True
-        return None
-
-    def update_info(self, text: Any) -> None:
-        return None
+    def _tryflush(self) -> None:
+        pass
 
     def ensure_newline(self) -> None:
-        ...
+        pass
 
-    def set_postfix_str(self, text: str = '', refresh: bool = True) -> None:
-        self.extra = text
-        return None
-
-    set_postfix = set_postfix_str
-    set_extra = set_postfix_str
+    def update_info(self, text: Any) -> None:
+        pass

@@ -53,7 +53,7 @@ However, this also means ProgIter is not as extensible as tqdm.
 If you want a pretty bar or need something fancy, use tqdm (or rich);
 if you want useful information  about your iteration by default, use progiter.
 
-New in Version 2.0, ``progiter.ProgressManager``, which enables near-seemless
+New in Version 2.0, ``progiter.ProgressManager``, which enables near-seamless
 toggling between an unthreaded ``ProgIter`` backend and a threaded
 ``RichProgIter`` backend. Basic usage is:
 
@@ -65,6 +65,23 @@ toggling between an unthreaded ``ProgIter`` backend and a threaded
         for item in pman.progiter(range(1000)):
             ...  # do some work
 
+
+All measuring backends share the same counting and lifecycle semantics.
+Use ``backend='none'`` to disable progress, or explicitly request silent
+measurement when output is not needed:
+
+.. code:: python
+
+    with ProgressManager(backend='none', measure=True) as pm:
+        prog = pm.progiter(range(3))
+        for item in prog:
+            pass
+    assert prog.n == 3
+    assert prog.status == 'completed'
+
+Disabled tasks do not measure progress; silent measuring tasks do. Use a
+context manager when you need deterministic finalization on early exit or an
+exception. A finished measuring task can be reused with ``reset()``.
 
 The following gif illustrates this and more complex usage:
 

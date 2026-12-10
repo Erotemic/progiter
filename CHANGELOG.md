@@ -16,6 +16,19 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 * Dynamic totals and changes to plain rendering options no longer leave stale
   message templates. Positive verbosity no longer overrides explicit disable.
 
+### Added
+* Manager backend conformance tests and a shared immutable internal progress
+  snapshot. Opt into silent measurement with
+  `ProgressManager(backend='none', measure=True)`.
+
+### Changed
+* Rich and null manager tasks now use the same ProgIter measuring engine.
+  Rich rate, ETA, elapsed time, count and status are based on engine samples;
+  manager context exit finalizes unfinished tasks and reset permits a new run.
+  Disabled manager tasks are non-measuring pass-throughs, consistent with the
+  standalone disabled path. Disabled public managers do not import Rich.
+  See `docs/planning/progiter_3_shared_engine.md` for migration details.
+
 ## [Version: 2.1.0] - 
 
 ### Added
