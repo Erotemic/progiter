@@ -1,230 +1,111 @@
 |GithubActions| |ReadTheDocs| |Pypi| |Downloads| |Codecov|
 
-
 ProgIter
 ========
 
-ProgIter lets you measure and print the progress of an iterative process. This
-can be done either via an iterable interface or using the manual API. Using the
-iterable interface is most common.
-
-.. .. animation generated via: dev/maintain/record_animation_demo.sh
-
-.. .. image:: https://i.imgur.com/HoJJYzd.gif
-.. image:: https://i.imgur.com/Jqfg8w0.gif
-   :height: 300px
-   :align: left
-
-Basic usage is:
+Fast, synchronous progress reporting for Python, with no mandatory runtime
+dependencies. Use the same API for a single loop, manually reported work,
+multiple tasks, and captured logs.
 
 .. code:: python
 
-    >>> from progiter import ProgIter
-    >>> for n in ProgIter(range(1000)):
-    >>>     ...  # do some work
+    from progiter import ProgIter
 
+    for item in ProgIter(range(100), desc='Processing'):
+        pass
 
-The basic ProgIter is *unthreaded*. This differentiates it from
-`tqdm <https://github.com/tqdm/tqdm>`_ and
-`rich.progress <https://rich.readthedocs.io/en/stable/progress.html>`_
-which use a *threaded* implementation.
-The choice of implementation has different tradeoffs and neither is strictly
-better than the other.
-An unthreaded progress bar provides synchronous uncluttered logging, increased
-stability, and --- unintuitively ---- speed (due to Python's GIL).
-Meanwhile threaded progress bars are more responsive, able to update multiple
-stdout lines at a time, and can look prettier (unless you try to log stdout to
-disk).
-
-ProgIter was originally developed independently of ``tqdm``, but the newer
-versions of this library have been designed to be compatible with tqdm-API.
-``ProgIter`` is now a (mostly) drop-in alternative to ``tqdm``.
-The ``tqdm`` library may be more appropriate in some cases.
-The main advantage of ``ProgIter`` is that it does not use any python
-threading, and therefore can be safer with code that makes heavy use of
-multiprocessing.
-`The reason <https://pybay.com/site_media/slides/raymond2017-keynote/combo.html>`_
-for this is that threading before forking may cause locks to be duplicated
-across processes, which may lead to deadlocks (although with tqdm this is very
-unlikely).
-
-ProgIter is simpler than tqdm, which may be desirable for some applications.
-However, this also means ProgIter is not as extensible as tqdm.
-If you want a pretty bar or need something fancy, use tqdm (or rich);
-if you want useful information  about your iteration by default, use progiter.
-
-New in Version 2.0, ``progiter.ProgressManager``, which enables near-seamless
-toggling between an unthreaded ``ProgIter`` backend and a threaded
-``RichProgIter`` backend. Basic usage is:
-
-.. code:: python
-
-    from progiter.manager import ProgressManager
-    pman = ProgressManager()
-    with pman:
-        for item in pman.progiter(range(1000)):
-            ...  # do some work
-
-
-All measuring backends share the same counting and lifecycle semantics.
-Use ``backend='none'`` to disable progress, or explicitly request silent
-measurement when output is not needed:
-
-.. code:: python
-
-    with ProgressManager(backend='none', measure=True) as pm:
-        prog = pm.progiter(range(3))
-        for item in prog:
-            pass
-    assert prog.n == 3
-    assert prog.status == 'completed'
-
-Disabled tasks do not measure progress; silent measuring tasks do. Use a
-context manager when you need deterministic finalization on early exit or an
-exception. A finished measuring task can be reused with ``reset()``.
+Install with ``pip install progiter``. ProgIter does not start a background
+thread; the optional Rich manager backend provides live presentation when
+requested or selected by the historical automatic backend policy.
 
 Progress for logs and coding agents
 ----------------------------------
 
-Opt into append-only progress records when running in CI, capturing a
-subprocess, or working with a coding agent. The same iterator and manual
-API work in all modes:
-
 .. code:: python
 
-    from progiter import ProgIter, ProgressManager
+    from progiter import ProgIter
 
     for item in ProgIter(range(100), desc='Index images', mode='log'):
         pass
 
-    with ProgressManager(mode='log') as pm:
-        with pm(total=100, desc='Download') as prog:
-            prog.update(100)
-
-In log mode, a started task reports its start, significant changes and final
-outcome. Automatic intermediate records are sparse (at least 10 seconds
-apart by default). They contain no cursor redraws or ANSI color sequences.
-Use ``mode='auto'`` to choose log output on noninteractive streams and the
-existing terminal display on TTYs. To force log output even under a PTY,
-configure the process environment:
+Log mode emits sparse append-only start, progress, and final outcome records,
+with no carriage-return redraws. Use ``mode='auto'`` to select by stream
+capability, or force log mode even under a pseudo-terminal:
 
 .. code:: bash
 
-    PROGITER_MODE=log python my_script.py
     PROGITER_MODE=log PROGITER_MIN_INTERVAL=10 PROGITER_MAX_INTERVAL=60 python my_script.py
     PROGITER_DISABLE=1 python my_script.py
 
-``min_interval`` and ``max_interval`` are log emission settings in seconds;
-explicit task settings override manager settings, then environment defaults.
-``PROGITER_DISABLE=1`` is a global kill switch, including for measuring tasks.
-Explicit Rich and silent manager backends retain their own presentation.
-The historical output remains the default when no mode is selected.
+The historical format remains the default. Intervals are in seconds and are
+not wall-clock guarantees: synchronous progress observes work only when code
+returns to it. Explicit refresh bypasses automatic log throttling. The default
+output is stdout; use ``stream=sys.stderr`` for scripts whose stdout is data.
 
-The maximum interval is a target at observation opportunities, not a
-background timer. A cooperative ``prog.update(0)`` can report a long period
-without a count change. Use ``set_postfix(..., refresh=False)`` in tight loops:
-explicit refresh and ``step(force=True)`` intentionally bypass the automatic
-emission policy. Use a context manager for deterministic reporting of
-application exceptions or early exit. The output destination remains stdout
-unless ``stream=`` (or the ``file=`` alias) is supplied.
-
-The following gif illustrates this and more complex usage:
-
-.. image:: https://i.imgur.com/GE1h3kr.gif
-   :height: 501px
-   :align: left
-
-Package level documentation can be found at: https://progiter.readthedocs.io/en/latest/
-
-Example
--------
-
-The basic usage of ProgIter is simple and intuitive: wrap a python iterable.
-The following example wraps a ``range`` iterable and reports progress to stdout
-as the iterable is consumed. The ``ProgIter`` object accepts various keyword
-arguments to modify the details of how progress is measured and reported. See
-API documentation of the ``ProgIter`` class here:
-https://progiter.readthedocs.io/en/latest/progiter.progiter.html#progiter.progiter.ProgIter
-
+Manual work and lifecycle
+-------------------------
 
 .. code:: python
 
-    >>> from progiter import ProgIter
-    >>> def is_prime(n):
-    ...     return n >= 2 and not any(n % i == 0 for i in range(2, n))
-    >>> for n in ProgIter(range(1000), verbose=2):
-    >>>     # do some work
-    >>>     is_prime(n)
-    0.00%    0/1000... rate=0 Hz, eta=?, total=0:00:00
-    0.60%    6/1000... rate=76995.12 Hz, eta=0:00:00, total=0:00:00
-    100.00% 1000/1000... rate=266488.22 Hz, eta=0:00:00, total=0:00:00
+    from progiter import ProgIter
 
+    with ProgIter(total=3, desc='Work', mode='log') as prog:
+        for item in range(3):
+            # Report work after it succeeds.
+            prog.update()
+            prog.set_postfix(errors=0, refresh=False)
+    assert prog.n == 3 and prog.status == 'completed'
 
-For more complex applications is may sometimes be desireable to manually use
-the ProgIter API. This is done as follows:
+An iterator counts yielded items. Manual updates count explicitly reported
+work. Use a context manager to record exceptions and early termination;
+``close()`` does not imply successful completion. After a run finishes,
+``reset()`` prepares a new run but does not rewind a consumed iterator.
 
-.. code:: python
-
-    >>> from progiter import ProgIter
-    >>> n = 3
-    >>> prog = ProgIter(desc='manual', total=n, verbose=3, time_thresh=0)
-    >>> prog.begin() # Manually begin progress iteration
-    >>> for _ in range(n):
-    ...     prog.step(inc=1)  # specify the number of steps to increment
-    >>> prog.end()  # Manually end progress iteration
-    manual 0.00% 0/3... rate=0 Hz, eta=?, total=0:00:00
-    manual 33.33% 1/3... rate=5422.82 Hz, eta=0:00:00, total=0:00:00
-    manual 66.67% 2/3... rate=8907.61 Hz, eta=0:00:00, total=0:00:00
-    manual 100.00% 3/3... rate=12248.15 Hz, eta=0:00:00, total=0:00:00
-
-
-By default ``ProgIter`` aims to write a line to stdout once every two seconds
-to minimize its overhead and reduce clutter. Setting this to zero will force
-it to print on every iteration.
-
-
-When working with ProgIter in either iterable or manual mode you can use the
-``prog.ensure_newline`` method to guarantee that the next call you make to stdout
-will start on a new line. You can also use the ``prog.set_extra`` method to
-update a dynamic "extra" message that is shown in the formatted output. The
-following example demonstrates this.
-
+Multiple tasks and silent measurement
+-------------------------------------
 
 .. code:: python
 
-    >>> from progiter import ProgIter
-    >>> def is_prime(n):
-    ...     return n >= 2 and not any(n % i == 0 for i in range(2, n))
-    >>> _iter = range(1000)
-    >>> prog = ProgIter(_iter, desc='check primes', verbose=2, time_thresh=1e-3)
-    >>> for n in prog:
-    >>>     if n == 97:
-    >>>         print('!!! Special print at n=97 !!!')
-    >>>     if is_prime(n):
-    >>>         prog.set_extra('Biggest prime so far: {}'.format(n))
-    >>>         prog.ensure_newline()
-    check primes 0.00%    0/1000... rate=0 Hz, eta=?, total=0:00:00
-    check primes 0.60%    6/1000...Biggest prime so far: 5 rate=79329.39 Hz, eta=0:00:00, total=0:00:00
-    !!! Special print at n=97 !!!
-    check primes 75.60%  756/1000...Biggest prime so far: 751 rate=272693.23 Hz, eta=0:00:00, total=0:00:00
-    check primes 99.30%  993/1000...Biggest prime so far: 991 rate=245852.75 Hz, eta=0:00:00, total=0:00:00
-    check primes 100.00% 1000/1000...Biggest prime so far: 997 rate=244317.84 Hz, eta=0:00:00, total=0:00:00
+    from progiter import ProgressManager
 
+    with ProgressManager(mode='log') as pm:
+        for group in pm.progiter(range(2), desc='Groups'):
+            for item in pm.progiter(range(3), desc=f'Group {group}'):
+                pass
 
-Installation
-------------
+.. code:: python
 
-ProgIter can be easily installed via `pip`.
+    from progiter import ProgressManager
+
+    with ProgressManager(backend='none', measure=True) as pm:
+        prog = pm.progiter(range(3))
+        assert list(prog) == [0, 1, 2]
+    assert prog.n == 3 and prog.status == 'completed'
+
+All measuring backends share the same counting and lifecycle. Use
+``enabled=False`` or ``backend='none'`` without measure=True for disabled,
+non-measuring pass-through. For optional Rich output, install Rich and use
+``backend='rich'``. Use ``backend='progiter'`` to force the synchronous plain
+backend regardless of optional packages.
+
+Documentation without internet access
+-------------------------------------
 
 .. code:: bash
 
-   pip install progiter
+    python -m progiter --help
+    python -m progiter --examples
 
-Alternatively, the `ubelt`_ library ships with its own version of ProgIter.
-Note that the `ubelt` version of progiter is distinct (i.e. ubelt actually
-contains a copy of this library), but the two libraries are generally kept in
-sync.
+The installed guide covers the API, lifecycle, output modes, environment
+configuration, and compatibility aliases. The same guide is available in the
+`source tree <https://github.com/Erotemic/progiter/blob/main/progiter/quickstart.rst>`_
+and `online documentation <https://progiter.readthedocs.io/en/latest/>`_.
+Use ``help(ProgIter)`` and ``help(ProgressManager.progiter)`` for signatures.
+The examples are tested. ProgIter supports familiar tqdm-style calls, but is
+not a complete implementation of tqdm. See the guide for limitations.
 
+The `ubelt`_ library ships its own copy of ProgIter; the two implementations
+are distinct and generally kept in sync.
 
 .. _ubelt: https://github.com/Erotemic/ubelt
 

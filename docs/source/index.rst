@@ -18,6 +18,7 @@ Welcome to progiter's documentation!
 .. toctree::
    :maxdepth: 5
 
+   quickstart
    auto/progiter
    auto/modules
 

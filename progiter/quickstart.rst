@@ -1,0 +1,207 @@
+ProgIter quick reference
+========================
+
+Progress for Python loops, manual work, and multiple tasks. No mandatory
+runtime dependencies. The plain engine is synchronous. Install with
+``pip install progiter``. For full signatures use ``help(ProgIter)`` and
+``help(ProgressManager.progiter)``.
+
+Iterate
+-------
+
+.. code:: python
+
+    from progiter import ProgIter
+
+    results = [x * x for x in ProgIter(range(5), desc='Compute', mode='log')]
+    assert results == [0, 1, 4, 9, 16]
+
+The wrapper counts items yielded, not successful processing. It infers total
+from len() or a length hint when available. Pass total= explicitly if known.
+For a generator without a length hint, the total stays unknown unless set:
+
+.. code:: python
+
+    from progiter import ProgIter
+
+    prog = ProgIter((x for x in range(4)), desc='Receive', mode='log')
+    assert list(prog) == [0, 1, 2, 3]
+    assert prog.n == 4 and prog.status == 'completed'
+
+Manual work and confirmed completion
+------------------------------------
+
+.. code:: python
+
+    from progiter import ProgIter
+
+    with ProgIter(total=12, desc='Download', mode='log') as prog:
+        for chunk in (b'abc', b'defgh', b'ijkl'):
+            # Write the chunk successfully, then report its length.
+            prog.update(len(chunk))
+    assert prog.n == 12 and prog.status == 'completed'
+
+update(n=1) adds n, not an absolute count; it starts lazily. step(inc=1)
+is equivalent. update(0) observes without advancing. Do not also call
+update() once per item in an iterable wrapper unless you intend to add counts.
+Use manual mode for completed work, bytes, batches, or work reported by other
+code. An unknown manual total is permitted. Assign prog.total when it becomes
+known. initial= sets the starting count.
+
+Early exit and failure
+----------------------
+
+.. code:: python
+
+    from progiter import ProgIter
+
+    with ProgIter(range(10), mode='log') as prog:
+        for item in prog:
+            if item == 2:
+                break
+    assert prog.n == 3 and prog.status == 'closed'
+
+.. code:: python
+
+    from progiter import ProgIter
+
+    try:
+        with ProgIter(total=2, mode='log') as prog:
+            prog.update()
+            raise ValueError('processing failed')
+    except ValueError:
+        assert prog.n == 1 and prog.status == 'failed'
+
+Use with when the caller may break, raise, or be interrupted. A bare iterator
+cannot see exceptions in the caller's loop body; close() or a context ensures
+finalization. Observed KeyboardInterrupt is cancelled; other observed errors
+are failed. A bare break on a retained iterator does not close it automatically.
+The source's resources are still the caller's responsibility.
+
+Status values: created, running, completed, closed, cancelled, failed.
+Exhaustion completes iterable work even if the declared total was inaccurate.
+Normal manual close completes when total is unknown or n >= total, otherwise
+closes. Reaching total alone does not finalize. close() is idempotent; reset()
+starts a new lifecycle at the initial count, but does not rewind the source.
+Exhaust or close any retained consuming iterator before reset().
+
+Extra information and reuse
+---------------------------
+
+.. code:: python
+
+    from progiter import ProgIter
+
+    with ProgIter(total=2, mode='log') as prog:
+        prog.update()
+        prog.set_postfix(errors=0, cached=1, refresh=False)
+        prog.update()
+    prog.reset(total=1)
+    prog.update()
+    prog.close()
+    assert prog.n == 1 and prog.status == 'completed'
+
+set_description(desc, refresh=False) changes the label.
+set_postfix(text_or_mapping, refresh=False, **metrics) adds display details.
+set_extra(text_or_callable) is the original extra-message interface.
+Use refresh=False inside loops; explicit refresh() bypasses log throttling.
+For occasional plain-terminal prints call ensure_newline() first. Rich live
+output has separate ownership rules. ProgIter.write() is a simple stream write,
+not a synchronized tqdm logging facility.
+
+Multiple tasks
+--------------
+
+.. code:: python
+
+    from progiter import ProgressManager
+
+    with ProgressManager(mode='log') as pm:
+        for group in pm.progiter(range(2), desc='Groups'):
+            for item in pm.progiter(range(3), desc=f'Group {group}'):
+                pass
+
+pm.progiter(iterable=None, total=None, desc=None, **options) returns a managed
+ProgIter; pm(...) and pm.new(...) are aliases. Manager options become task
+defaults. Specify backend='progiter' to force plain synchronous presentation,
+backend='rich' for optional Rich live output, or backend='none' to disable.
+Without a mode override, backend='auto' can choose Rich if installed.
+Do not pass mode to an explicit rich or none manager. Managers finalize active
+tasks on context exit. They do not provide synchronized cross-thread updates.
+
+Silent measurement versus disabling
+------------------------------------
+
+.. code:: python
+
+    from progiter import ProgIter, ProgressManager
+
+    with ProgressManager(backend='none', measure=True) as pm:
+        prog = pm.progiter(range(3))
+        assert list(prog) == [0, 1, 2]
+    assert prog.n == 3 and prog.status == 'completed'
+
+    disabled = ProgIter(range(3), enabled=False)
+    assert list(disabled) == [0, 1, 2]
+    assert disabled.n == 0 and disabled.status == 'created'
+
+Disable is a pass-through: no counts, lifecycle, or output. Silent measurement
+retains counts and status without displaying. Global PROGITER_DISABLE overrides
+both.
+
+Output and environment
+----------------------
+
+Use mode='log' for captured logs, CI, and coding agents, including under a PTY.
+mode='auto' selects terminal on interactive streams (unless TERM=dumb), log
+otherwise. mode='terminal' uses existing terminal formatting; mode='legacy'
+is the historical default. The default destination is stdout; use stream=
+(or file=) to select another text stream. Use stderr when stdout carries data.
+
+.. code:: python
+
+    import sys
+    from progiter import ProgIter
+
+    for item in ProgIter(range(3), mode='log', stream=sys.stderr):
+        print(item)
+
+Set environment policy before constructing tasks, for example:
+
+.. code:: bash
+
+    PROGITER_MODE=log PROGITER_MIN_INTERVAL=10 PROGITER_MAX_INTERVAL=60 python my_script.py
+    PROGITER_DISABLE=1 python my_script.py
+
+Explicit task settings override manager defaults, then environment, then
+library defaults. PROGITER_DISABLE=1 overrides all enabling. Explicit Rich
+and none backends retain their own presentation. Log intervals are seconds:
+min_interval=10 by default, max_interval=max(60, min_interval) by default.
+Explicit refresh bypasses the minimum. Automatic records are sparse and include
+start and observed outcomes. The max interval is a desired gap at observation
+opportunities, not a deadline. A synchronous iterator cannot report while
+blocked inside user code or guarantee a wall-clock heartbeat. "No count change"
+means only no change between observations, not proof of a stuck process.
+
+Common options and methods
+--------------------------
+
+* desc: label; total: expected count, inferred when omitted; initial: offset.
+* enabled=True; disable=True is a compatibility alias for disabling.
+* time_thresh=2.0: desired legacy sampling/display interval in seconds;
+  homogeneous=False favors clock responsiveness over fast-loop sampling.
+* verbose=0 disables; 1 redraws; 2 uses new lines; 3 fixes frequency.
+  Prefer mode='log' for sparse logs, not verbose=3.
+* show_percent, show_rate, show_eta, show_total: display controls (default True).
+* n: current count; status: observed lifecycle; total: declared/inferred total.
+* begin() starts explicitly and returns self; update(n) and close() return None.
+* reset(total=None) retains total when omitted and resets measurement history.
+* file and disable are common tqdm keyword aliases; miniters/mininterval map to
+  sampling controls (not the log emission interval). position, dynamic_ncols,
+  leave, smoothing, and lock/clear/unpause compatibility methods do not provide
+  their tqdm behavior. Not a full drop-in replacement.
+
+Type hints preserve iterable item types: ProgIter[T] and manager-created tasks
+iterate over T. Use a plain ProgIter when you only need one task. Public
+snapshot/JSONL, async iteration, background heartbeat, and executor helpers
+are not implemented in this version.

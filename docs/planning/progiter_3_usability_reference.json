@@ -1,0 +1,83 @@
+{
+  "baseline": "hand-written reference solutions",
+  "corpus_version": 1,
+  "results": [
+    {
+      "corpus_version": 1,
+      "case": "wrap-loop",
+      "split": "development",
+      "category": "conformance",
+      "candidate_bytes": 145,
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "corpus_version": 1,
+      "case": "manual-bytes",
+      "split": "development",
+      "category": "conformance",
+      "candidate_bytes": 264,
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "corpus_version": 1,
+      "case": "unknown-total",
+      "split": "development",
+      "category": "conformance",
+      "candidate_bytes": 158,
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "corpus_version": 1,
+      "case": "early-exit",
+      "split": "held-out",
+      "category": "conformance",
+      "candidate_bytes": 247,
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "corpus_version": 1,
+      "case": "nested-tasks",
+      "split": "development",
+      "category": "conformance",
+      "candidate_bytes": 295,
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "corpus_version": 1,
+      "case": "metrics-and-reuse",
+      "split": "held-out",
+      "category": "conformance",
+      "candidate_bytes": 275,
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "corpus_version": 1,
+      "case": "adopt-progress",
+      "split": "development",
+      "category": "adoption",
+      "candidate_bytes": 141,
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  ]
+}

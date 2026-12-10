@@ -1,0 +1,1 @@
+.. include:: ../../progiter/quickstart.rst

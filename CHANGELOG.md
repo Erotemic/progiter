@@ -41,6 +41,16 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   Added fake-clock, captured-output, PTY and backend conformance tests, plus
   deterministic output-budget benchmarks. See `docs/planning/progiter_3_log_mode.md`.
 
+### Added
+* Offline API discovery via `python -m progiter --help`, `--examples`, and
+  `--version`; the bundled quick reference is also included in Sphinx docs.
+  README and guide Python examples are tested directly, including lifecycle
+  and captured-output usage. Public iterable and manager factory annotations
+  preserve item types; `set_postfix` exposes `refresh` in its signature.
+* Versioned offline LLM usability task corpus with executable reference
+  oracles. See `docs/planning/progiter_3_discoverability.md` for validation
+  and outstanding model/static-type evaluation work.
+
 ## [Version: 2.1.0] - 
 
 ### Added

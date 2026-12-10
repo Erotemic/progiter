@@ -81,7 +81,7 @@ import time
 import collections
 from itertools import islice
 from types import TracebackType
-from typing import Any, Callable, Iterable, Iterator, Literal, NamedTuple, Type, cast
+from typing import Any, Callable, Generic, Iterable, Iterator, Literal, Mapping, NamedTuple, Type, TypeVar, cast
 
 from progiter._log import LogPolicy, globally_disabled, requested_mode, resolve_mode
 
@@ -89,6 +89,9 @@ from progiter._log import LogPolicy, globally_disabled, requested_mode, resolve_
 __all__ = [
     'ProgIter',
 ]
+
+_T = TypeVar('_T')
+_P = TypeVar('_P', bound='ProgIter[Any]')
 
 default_timer: Callable[[], float] = time.perf_counter
 
@@ -193,11 +196,16 @@ class _TQDMCompat(object):
         self.set_description(desc, refresh)
 
     def update(self: Any, n: int = 1) -> None:
-        """ alias of `step` for tqdm compatibility """
+        """Add n units of reported work, starting lazily if necessary.
+
+        update(0) observes time without incrementing the count. Returns None.
+        Do not update once per item of an already wrapped iterable unless an
+        additional increment is intended.
+        """
         self.step(n)
 
     def close(self: Any) -> None:
-        """ alias of `end` for tqdm compatibility """
+        """Finish the observed run (idempotent); does not imply success."""
         self.end()
 
     def unpause(self) -> None:
@@ -242,7 +250,7 @@ class _TQDMCompat(object):
         """ tqdm api compatibility. does nothing """
         pass
 
-    def set_postfix_dict(self: Any, ordered_dict: dict[Any, Any] | None = None, refresh: bool = True, **kwargs: Any) -> None:
+    def set_postfix_dict(self: Any, ordered_dict: Mapping[str, Any] | Iterable[tuple[str, Any]] | None = None, refresh: bool = True, **kwargs: Any) -> None:
         """
         tqdm api compatibility. calls set_extra
 
@@ -271,11 +279,18 @@ class _TQDMCompat(object):
                                  for key in postfix.keys())
         self.set_postfix_str(postfix_text, refresh=refresh)
 
-    def set_postfix(self: Any, postfix: Any = None, **kwargs: Any) -> None:
+    def set_postfix(self: Any, postfix: str | Mapping[str, Any] | Iterable[tuple[str, Any]] | None = None,
+                    *, refresh: bool = True, **kwargs: Any) -> None:
+        """Show extra text or named metrics, e.g. set_postfix(errors=2).
+
+        Use refresh=False for frequent updates; the next scheduled display
+        shows the latest values. An explicit refresh bypasses log throttling.
+        Pass either a text string or a mapping of named metrics.
+        """
         if isinstance(postfix, str):
-            self.set_postfix_str(postfix, **kwargs)
+            self.set_postfix_str(postfix, refresh=refresh, **kwargs)
         else:
-            self.set_postfix_dict(ordered_dict=postfix, **kwargs)
+            self.set_postfix_dict(ordered_dict=postfix, refresh=refresh, **kwargs)
 
     def set_postfix_str(self: Any, s: str = '', refresh: bool = True) -> None:
         """ tqdm api compatibility. calls set_extra """
@@ -344,39 +359,34 @@ class _BackwardsCompat(object):
         """ alias of desc """
         return self.desc
 
-    def start(self: Any) -> Any:  # nocover
+    def start(self: Any) -> ProgIter[Any]:  # nocover
         """
         Alias of :func:`ProgIter.begin`
         """
         return self.begin()
 
-    def stop(self: Any) -> Any:  # nocover
+    def stop(self: Any) -> None:  # nocover
         """
         Alias of :func:`ProgIter.end`
         """
         return self.end()
 
 
-class ProgIter(_TQDMCompat, _BackwardsCompat):
-    """
-    Prints progress as an iterator progresses
+class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
+    """Measure and report synchronous iteration or manually counted work.
 
-    ProgIter is an alternative to `tqdm`. ProgIter implements much of the
-    tqdm-API.  The main difference between `ProgIter` and `tqdm` is that
-    ProgIter does not use threading whereas `tqdm` does.
+    Wrap an iterable with ``ProgIter(items, desc='Processing')``. To count
+    confirmed work, use ``with ProgIter(total=n) as prog`` and call
+    ``prog.update()`` after each successful operation. A context manager
+    records early exit and caller exceptions; a bare iterator counts items
+    yielded, not items successfully processed by its caller.
 
-    Attributes:
+    Use ``mode='log'`` for sparse append-only output (including under a PTY),
+    ``mode='auto'`` for stream-based selection, or omit mode for historical
+    output. ``enabled=False`` disables both output and measurement.
+    See ``python -m progiter --examples`` for the compact installed guide.
 
-    Note:
-        Either use ProgIter in a with statement or call prog.end() at the end
-        of the computation if there is a possibility that the entire iterable
-        may not be exhausted.
-
-    Note:
-        ProgIter is an alternative to `tqdm`.  The main difference between
-        `ProgIter` and `tqdm` is that ProgIter does not use threading whereas
-        `tqdm` does.  `ProgIter` is simpler than `tqdm` and thus more stable in
-        certain circumstances.
+    The core is synchronous: no background refresh or thread-safety guarantee.
 
     SeeAlso:
         tqdm - https://pypi.python.org/pypi/tqdm
@@ -418,7 +428,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
     finished: bool
     homogeneous: bool | str
 
-    def __init__(self, iterable: Iterable[Any] | None = None, desc: str | None = None,
+    def __init__(self, iterable: Iterable[_T] | None = None, desc: str | None = None,
                  total: int | None = None, freq: int = 1, initial: int = 0,
                  eta_window: int | None = 64, clearline: bool = True,
                  adjust: bool = True, time_thresh: float = 2.0,
@@ -432,7 +442,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
                  min_interval: float | None = None, max_interval: float | None = None,
                  **kwargs: Any) -> None:
         """
-        See attributes more arg information
+        Configure a progress run. See the installed guide for common patterns.
 
         Args:
             iterable (List | Iterable):
@@ -535,7 +545,11 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
                 (default 60, or min_interval if larger). Overrides
                 PROGITER_MAX_INTERVAL. No background refresh is implied.
 
-            **kwargs: accepts most of the tqdm api
+            **kwargs:
+                Compatibility aliases: file, disable, miniters, mininterval,
+                label, length, start, and microseconds. position, dynamic_ncols,
+                leave, and smoothing are accepted but do not implement tqdm's
+                behavior. Unknown keywords raise ValueError.
         """
         if desc is None:
             desc = ''
@@ -637,7 +651,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
 
         self._reset_internals()
 
-    def __call__(self, iterable: Iterable[Any]) -> Iterator[Any]:
+    def __call__(self, iterable: Iterable[_T]) -> Iterator[_T]:
         """
         Overwrites the current iterator with iterable and starts iterating on
         it.
@@ -658,7 +672,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
             self.total = _infer_length(iterable)
         return iter(self)
 
-    def __enter__(self) -> ProgIter:
+    def __enter__(self: _P) -> _P:
         """
         Returns:
             ProgIter
@@ -689,7 +703,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         self.end()
         return None
 
-    def __iter__(self) -> Iterator[Any]:
+    def __iter__(self) -> Iterator[_T]:
         """
         Returns:
             Iterable
@@ -773,7 +787,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
 
         self._update_message_template()
 
-    def begin(self) -> ProgIter:
+    def begin(self: _P) -> _P:
         """
         Initializes information used to measure progress
 
@@ -891,7 +905,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         finally:
             self.ensure_newline()
 
-    def _iterate(self) -> Iterator[Any]:
+    def _iterate(self) -> Iterator[_T]:
         """Count items at yield; finalize on observed exhaustion or closure."""
         if self._iteration_active:
             raise RuntimeError('ProgIter already has an active iterator')
@@ -945,7 +959,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         finally:
             self._iteration_active = False
 
-    def _homogeneous_check(self, gen: Iterable[Any]) -> Iterator[Any]:
+    def _homogeneous_check(self, gen: Iterable[_T]) -> Iterator[_T]:
         # NOTE: We could have a more complex heuristic with negligable
         # overhead and more robustness that checks every n iterations
         # that such that the time call overhead would be negligable.

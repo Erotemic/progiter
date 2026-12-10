@@ -50,6 +50,10 @@ dynamic.readme.file = [
 ]
 dynamic.readme.content-type = "text/x-rst"
 dynamic.version.attr = "progiter.__version__"
+package-data.progiter = [
+  "quickstart.rst",
+  "py.typed",
+]
 package-data."*" = [
   "requirements/*.txt",
 ]

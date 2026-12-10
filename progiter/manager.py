@@ -11,7 +11,8 @@ Example:
     >>> # xdoctest: +REQUIRES(env:DEMO_PROGRESS)
     >>> print('First a simple example')
     >>> from progiter.manager import ProgressManager
-    >>>     >>> iterable = range(1000)
+    >>> import time
+    >>> iterable = range(1000)
     >>> pman = ProgressManager()
     >>> with pman:
     >>>     for item in pman.progiter(iterable, desc='big loop'):
@@ -69,11 +70,14 @@ import time
 import weakref
 from datetime import timedelta
 from types import TracebackType
-from typing import Any, Iterable, Iterator, Type
+from typing import Any, Iterable, Iterator, Literal, Type, TypeVar
 
-from progiter.progiter import ProgIter, ProgressStatus
+from progiter.progiter import ProgIter, ProgressStatus, _T
 from progiter._log import (clean_text, encode_record, globally_disabled,
                           requested_mode, resolve_mode, write_record)
+
+_M = TypeVar('_M', bound='BaseProgIterManager')
+_MP = TypeVar('_MP', bound='ManagedProgIter[Any]')
 
 
 __all__ = ['ProgressManager']
@@ -256,7 +260,7 @@ def _choose_auto_backend(auto_policy: str = 'auto', stream: Any = None, enabled:
     return 'rich' if rich_available else 'progiter'
 
 
-class ManagedProgIter(ProgIter):
+class ManagedProgIter(ProgIter[_T]):
     """A ProgIter with manager ownership and presentation options."""
 
     def __init__(self, *args: Any, manager: Any = None,
@@ -289,7 +293,7 @@ class ManagedProgIter(ProgIter):
         if self.enabled:
             manager._register_progiter(self)
 
-    def begin(self) -> ProgIter:
+    def begin(self: _MP) -> _MP:
         if self.enabled and not self.finished and self.manager is not None:
             self.manager._register_progiter(self)
         return super().begin()
@@ -339,7 +343,7 @@ class ManagedProgIter(ProgIter):
         self.close()
 
 
-class RichProgIter(ManagedProgIter):
+class RichProgIter(ManagedProgIter[_T]):
     """The shared ProgIter engine presented by an optional Rich live display.
 
     Rich task counts, rates, elapsed time and status are display-only copies of
@@ -348,7 +352,7 @@ class RichProgIter(ManagedProgIter):
 
     _always_render_final = True
 
-    def __init__(self, iterable: Iterable[Any] | None = None, desc: str | None = None,
+    def __init__(self, iterable: Iterable[_T] | None = None, desc: str | None = None,
                  total: int | None = None, freq: int = 1, initial: int = 0,
                  eta_window: int | None = 64, clearline: bool = True, adjust: bool = True,
                  time_thresh: float | None = 2.0, show_times: bool = True,
@@ -478,22 +482,30 @@ class BaseProgIterManager:
         if first_error is not None:
             raise first_error
 
-    def new(self, *args: Any, **kw: Any) -> Any:
-        return getattr(self, 'progiter')(*args, **kw)
+    def new(self, iterable: Iterable[_T] | None = None, total: int | None = None,
+            desc: str | None = None, transient: bool = False,
+            spinner: bool = False, verbose: int | Literal['auto'] | None = 'auto',
+            **kw: Any) -> ManagedProgIter[_T]:
+        """Alias for progiter(); create a managed iterable or manual task."""
+        return getattr(self, 'progiter')(iterable, total, desc, transient, spinner, verbose, **kw)
 
-    def __call__(self, *args: Any, **kw: Any) -> Any:
-        return getattr(self, 'progiter')(*args, **kw)
+    def __call__(self, iterable: Iterable[_T] | None = None, total: int | None = None,
+                 desc: str | None = None, transient: bool = False,
+                 spinner: bool = False, verbose: int | Literal['auto'] | None = 'auto',
+                 **kw: Any) -> ManagedProgIter[_T]:
+        """Alias for progiter(); create a managed iterable or manual task."""
+        return getattr(self, 'progiter')(iterable, total, desc, transient, spinner, verbose, **kw)
 
-    def start(self) -> Any:
+    def start(self: _M) -> _M:
         return self
 
-    def begin(self) -> Any:
+    def begin(self: _M) -> _M:
         return self.start()
 
     def stop(self, **kwargs: Any) -> Any:
         ...
 
-    def __enter__(self) -> Any:
+    def __enter__(self: _M) -> _M:
         return self.start()
 
     def __exit__(self, exc_type: Type[BaseException] | None = None, exc_val: BaseException | None = None, exc_tb: TracebackType | None = None) -> Any:
@@ -932,6 +944,13 @@ class ProgressManager(BaseProgIterManager):
 
 
     def __init__(self, backend: str = 'auto', **kwargs: Any) -> None:
+        """Choose auto, progiter, rich, or none; other options are task defaults.
+
+        mode='log' or 'auto' selects the plain backend when backend='auto'.
+        measure=True is only for backend='none' and retains measurement without
+        output. enabled=False disables measurement. auto_policy controls legacy
+        automatic selection (auto, rich, progiter, tty, notebook). Rich is optional.
+        """
         LIVE_PROGRESS_MANAGERS[id(self)] = self
         auto_policy = kwargs.pop('auto_policy', 'auto')
         enabled = kwargs.get('enabled', True) and not globally_disabled()
@@ -979,13 +998,24 @@ class ProgressManager(BaseProgIterManager):
         self.requested_backend = requested_backend
         self.auto_policy = auto_policy
 
-    def progiter(self, *args: Any, **kw: Any) -> Any:
-        return self.backend.progiter(*args, **kw)
+    def progiter(self, iterable: Iterable[_T] | None = None, total: int | None = None,
+                 desc: str | None = None, transient: bool = False,
+                 spinner: bool = False, verbose: int | Literal['auto'] | None = 'auto',
+                 **kw: Any) -> ManagedProgIter[_T]:
+        """Create a task with the same core API as ProgIter.
+
+        Pass iterable for count-at-yield iteration, or total for manual updates.
+        Other ProgIter options are accepted in kw and override manager defaults.
+        transient and spinner are Rich presentation options. verbose='auto'
+        inherits the manager setting. The returned task supports update(),
+        close(), reset(), status, n, and context management in every backend.
+        """
+        return self.backend.progiter(iterable, total, desc, transient, spinner, verbose, **kw)
 
     def update_info(self, text: Any) -> None:
         return self.backend.update_info(text)
 
-    def start(self) -> Any:
+    def start(self: _M) -> _M:
         self.backend.start()
         return self
 
@@ -1055,7 +1085,7 @@ class _NullProgIterManager(BaseProgIterManager):
         self._close_tasks(kw.get('exc_val'))
 
 
-class _NullProgIter(ManagedProgIter):
+class _NullProgIter(ManagedProgIter[_T]):
     """A shared engine with no output; disabled iteration is a pass-through."""
 
     def __init__(self, *args: Any, enabled: bool = False, **kwargs: Any) -> None:
