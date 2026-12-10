@@ -70,7 +70,8 @@ import time
 import weakref
 from datetime import timedelta
 from types import TracebackType
-from typing import Any, Iterable, Iterator, Literal, Type, TypeVar
+from typing import Any, AsyncIterable, Callable, Iterable, Iterator, Literal, Type, TypeVar
+from concurrent.futures import Executor
 
 from progiter.progiter import ProgIter, ProgressStatus, _T
 from progiter._events import SCHEMA_VERSION, write_json_record
@@ -78,6 +79,7 @@ from progiter._log import (clean_text, encode_record, globally_disabled,
                           requested_mode, resolve_mode, write_record)
 
 _M = TypeVar('_M', bound='BaseProgIterManager')
+_R = TypeVar('_R')
 _MP = TypeVar('_MP', bound='ManagedProgIter[Any]')
 
 
@@ -359,7 +361,7 @@ class RichProgIter(ManagedProgIter[_T]):
 
     _always_render_final = True
 
-    def __init__(self, iterable: Iterable[_T] | None = None, desc: str | None = None,
+    def __init__(self, iterable: Iterable[_T] | AsyncIterable[_T] | None = None, desc: str | None = None,
                  total: int | None = None, freq: int = 1, initial: int = 0,
                  eta_window: int | None = 64, clearline: bool = True, adjust: bool = True,
                  time_thresh: float | None = 2.0, show_times: bool = True,
@@ -489,14 +491,14 @@ class BaseProgIterManager:
         if first_error is not None:
             raise first_error
 
-    def new(self, iterable: Iterable[_T] | None = None, total: int | None = None,
+    def new(self, iterable: Iterable[_T] | AsyncIterable[_T] | None = None, total: int | None = None,
             desc: str | None = None, transient: bool = False,
             spinner: bool = False, verbose: int | Literal['auto'] | None = 'auto',
             **kw: Any) -> ManagedProgIter[_T]:
         """Alias for progiter(); create a managed iterable or manual task."""
         return getattr(self, 'progiter')(iterable, total, desc, transient, spinner, verbose, **kw)
 
-    def __call__(self, iterable: Iterable[_T] | None = None, total: int | None = None,
+    def __call__(self, iterable: Iterable[_T] | AsyncIterable[_T] | None = None, total: int | None = None,
                  desc: str | None = None, transient: bool = False,
                  spinner: bool = False, verbose: int | Literal['auto'] | None = 'auto',
                  **kw: Any) -> ManagedProgIter[_T]:
@@ -513,9 +515,17 @@ class BaseProgIterManager:
         ...
 
     def __enter__(self: _M) -> _M:
-        return self.start()
+        depth = getattr(self, '_context_depth', 0)
+        if depth == 0:
+            self.start()
+        self._context_depth = depth + 1
+        return self
 
     def __exit__(self, exc_type: Type[BaseException] | None = None, exc_val: BaseException | None = None, exc_tb: TracebackType | None = None) -> Any:
+        depth = getattr(self, '_context_depth', 0)
+        self._context_depth = max(0, depth - 1)
+        if depth > 1:
+            return False
         try:
             self.stop(exc_type=exc_type, exc_val=exc_val, exc_tb=exc_tb)
         except BaseException as cleanup_error:
@@ -594,7 +604,7 @@ class _RichProgIterManager(BaseProgIterManager):
                     (current is None and not self._is_main_manager)):
                 self.setup_rich()
 
-    def progiter(self, iterable: Iterable[Any] | None = None, total: int | None = None,
+    def progiter(self, iterable: Iterable[Any] | AsyncIterable[Any] | None = None, total: int | None = None,
                  desc: Any | None = None, transient: bool = False,
                  spinner: bool = False, verbose: Any = 'auto', **kw: Any) -> Any:
         progkw = _normalize_progkw(self.default_progkw, verbose, kw)
@@ -747,7 +757,7 @@ class _ProgIterManager(BaseProgIterManager):
         self.prog_iters = []
         self._active = False
 
-    def progiter(self, iterable: Iterable[Any] | None = None, total: int | None = None,
+    def progiter(self, iterable: Iterable[Any] | AsyncIterable[Any] | None = None, total: int | None = None,
                  desc: Any | None = None, transient: bool = False,
                  spinner: bool = False, verbose: Any = 'auto', **kw: Any) -> Any:
         progkw = _normalize_progkw(self.default_progkw, verbose, kw)
@@ -1009,7 +1019,7 @@ class ProgressManager(BaseProgIterManager):
         self.requested_backend = requested_backend
         self.auto_policy = auto_policy
 
-    def progiter(self, iterable: Iterable[_T] | None = None, total: int | None = None,
+    def progiter(self, iterable: Iterable[_T] | AsyncIterable[_T] | None = None, total: int | None = None,
                  desc: str | None = None, transient: bool = False,
                  spinner: bool = False, verbose: int | Literal['auto'] | None = 'auto',
                  **kw: Any) -> ManagedProgIter[_T]:
@@ -1022,6 +1032,84 @@ class ProgressManager(BaseProgIterManager):
         close(), reset(), status, n, and context management in every backend.
         """
         return self.backend.progiter(iterable, total, desc, transient, spinner, verbose, **kw)
+
+    def map(self, function: Callable[[_T], _R], iterable: Iterable[_T], *,
+            executor: str | Executor = 'thread', max_workers: int | None = None,
+            max_pending: int = 32, ordered: bool = True,
+            poll_interval: float | None = 1.0,
+            **progress_kw: Any) -> Iterator[_R]:
+        """Run work in an executor and count successful observed results.
+
+        Results are ordered by input unless ordered=False. At most max_pending
+        submitted results are unconsumed (including buffered completions).
+        Failures propagate when observed. Iteration owns internally created
+        pools; close a partially consumed iterator to cancel queued work and
+        join its pool. A supplied Executor is borrowed, never shut down.
+        Only the consuming thread updates progress. poll_interval gives it
+        observation opportunities while waiting for workers (None disables
+        polling); the renderer still controls emissions. Owned process pools
+        use spawn. Other keywords configure the manual progress task
+        (desc, total, parent, etc.).
+        """
+        from progiter._executor import executor_map
+        return executor_map(self, function, iterable, executor=executor,
+                            max_workers=max_workers, max_pending=max_pending,
+                            ordered=ordered, poll_interval=poll_interval, **progress_kw)
+
+    async def __aenter__(self) -> ProgressManager:
+        """Async scope; no implicit background task or thread is started."""
+        return self.__enter__()
+
+    async def __aexit__(self, exc_type: Type[BaseException] | None,
+                        exc_val: BaseException | None,
+                        exc_tb: TracebackType | None) -> Any:
+        return self.__exit__(exc_type, exc_val, exc_tb)
+
+    def write(self, message: Any) -> None:
+        """Write an informational message using the manager's output policy.
+
+        Call on the same owner as progress updates. JSONL writes an info
+        record; log mode writes a sanitized line; Rich uses its live console.
+        This is not a general interception of print() or logging handlers.
+        Disabled/silent managers suppress the message.
+        """
+        backend = self.backend
+        if not backend.enabled:
+            return
+        if self.backend_key == 'rich':
+            backend._ensure_attached()
+            current = _get_current_rich_manager()
+            owner = backend if backend._is_main_manager else current
+            if owner is None:
+                raise RuntimeError('Rich display has no active owner')
+            owner.live_context.console.print(str(message), markup=False, highlight=False)
+            return
+        defaults = backend.default_progkw
+        stream = defaults.get('file', defaults.get('stream'))
+        if stream is None:
+            stream = sys.stdout
+        mode = resolve_mode(requested_mode(defaults.get('mode')), stream)
+        # A per-task mode can override the manager default. Do not inject
+        # arbitrary text into an active structured stream.
+        tasks = [p for p in backend.prog_iters if p.stream is stream and not p.finished]
+        modes = {p.mode for p in tasks}
+        if 'jsonl' in modes or mode == 'jsonl':
+            if modes - {'jsonl'}:
+                raise ValueError('Cannot write to a mixed JSONL and text progress stream')
+            write_json_record(stream, dict(schema_version=SCHEMA_VERSION, event='info',
+                                           task_id=None, run_id=None, message=str(message)))
+        elif mode == 'log' or 'log' in modes:
+            for task in tasks:
+                task.ensure_newline()
+            stream.write(encode_record(stream, 'Info: ' + clean_text(message, 240)))
+        else:
+            for task in tasks:
+                task.ensure_newline()
+            stream.write(str(message) + '\n')
+        try:
+            stream.flush()
+        except IOError:
+            pass
 
     def update_info(self, text: Any) -> None:
         return self.backend.update_info(text)
@@ -1080,7 +1168,7 @@ class _NullProgIterManager(BaseProgIterManager):
         self.prog_iters = []
         self._active = False
 
-    def progiter(self, iterable: Iterable[Any] | None = None, total: int | None = None,
+    def progiter(self, iterable: Iterable[Any] | AsyncIterable[Any] | None = None, total: int | None = None,
                  desc: Any | None = None, transient: bool = False,
                  spinner: bool = False, verbose: Any = 'auto', **kw: Any) -> Any:
         progkw = _normalize_progkw(self.default_progkw, verbose, kw)

@@ -81,7 +81,7 @@ import os
 import time
 import collections
 from types import TracebackType
-from typing import Any, Callable, Generic, Iterable, Iterator, Literal, Mapping, NamedTuple, Type, TypeVar, cast
+from typing import Any, AsyncIterable, AsyncIterator, Callable, Generic, Iterable, Iterator, Literal, Mapping, NamedTuple, Type, TypeVar, cast
 
 from progiter._log import LogPolicy, globally_disabled, requested_mode, resolve_mode
 from progiter._events import (ProgressSnapshot, ProgressEvent, ProgressStatus,
@@ -433,7 +433,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
     finished: bool
     homogeneous: bool | str
 
-    def __init__(self, iterable: Iterable[_T] | None = None, desc: str | None = None,
+    def __init__(self, iterable: Iterable[_T] | AsyncIterable[_T] | None = None, desc: str | None = None,
                  total: int | None = None, freq: int = 1, initial: int = 0,
                  eta_window: int | None = 64, clearline: bool = True,
                  adjust: bool = True, time_thresh: float = 2.0,
@@ -454,8 +454,9 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
         Configure a progress run. See the installed guide for common patterns.
 
         Args:
-            iterable (List | Iterable):
-                A list or iterable to loop over
+            iterable (Iterable | AsyncIterable | None):
+                A synchronous or asynchronous source; use for or async for
+                respectively. Omit for manual updates.
 
             desc (str | None):
                 description label to show with progress
@@ -770,9 +771,28 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             Iterable
         """
         if not self.enabled:
-            return iter(self.iterable)
+            return iter(cast(Iterable[_T], self.iterable))
         else:
             return self._iterate()
+
+    async def __aenter__(self: _P) -> _P:
+        """Enter a task scope for deterministic async-body cleanup."""
+        return self.__enter__()
+
+    async def __aexit__(self, ex_type: Type[BaseException] | None,
+                        ex_value: BaseException | None,
+                        ex_traceback: TracebackType | None) -> Literal[False] | None:
+        return self.__exit__(ex_type, ex_value, ex_traceback)
+
+    def __aiter__(self) -> AsyncIterator[_T]:
+        """Wrap an async source, counting at yield as in synchronous iteration.
+
+        Use async with for deterministic task cleanup on break or body errors.
+        The caller retains ownership of the source and its resource cleanup.
+        """
+        if not self.enabled:
+            return aiter(cast(AsyncIterable[_T], self.iterable))
+        return self._aiterate()
 
     @property
     def status(self) -> ProgressStatus:
@@ -924,7 +944,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             return
         total = self.total
         complete = self._source_exhausted or (
-            self.started and not self._run_uses_iterable and
+            self.started and not self._run_uses_iterable and self.iterable is None and
             (total is None or total < 0 or self._iter_idx >= total))
         self._finish('completed' if complete else 'closed')
 
@@ -932,7 +952,8 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
         status: ProgressStatus
         if isinstance(error, GeneratorExit):
             status = 'closed'
-        elif isinstance(error, KeyboardInterrupt):
+        elif (isinstance(error, KeyboardInterrupt) or
+              isinstance(error, getattr(sys.modules.get('asyncio'), 'CancelledError', ()))):
             status = 'cancelled'
         else:
             status = 'failed'
@@ -992,7 +1013,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
                 self.begin()
             if self.finished:
                 return
-            gen = iter(self.iterable)
+            gen = iter(cast(Iterable[_T], self.iterable))
             # Select the measurement path once. The fast loop does not need
             # to test the mode or the first-display flag on every item.
             if self.adjust and not self.homogeneous:
@@ -1019,6 +1040,44 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             self._source_exhausted = True
             # Preserve end() as the successful-exhaustion extension point.
             self.end()
+        finally:
+            self._iteration_active = False
+
+    async def _aiterate(self) -> AsyncIterator[_T]:
+        """Async source adapter; accounting and finalization stay in the engine."""
+        if self._iteration_active:
+            raise RuntimeError('ProgIter already has an active iterator')
+        if self.finished:
+            raise RuntimeError('ProgIter has finished; call reset() before reuse')
+        self._iteration_active = True
+        self._run_uses_iterable = True
+        try:
+            if not self.started:
+                self.begin()
+            source = aiter(cast(AsyncIterable[_T], self.iterable))
+            slow = self.adjust and not self.homogeneous
+            probe = (self._auto_probe if self.adjust and self.homogeneous == 'auto'
+                     else self._frequency_probe)
+            while not self.finished:
+                try:
+                    item = await anext(source)
+                except StopAsyncIteration:
+                    self._source_exhausted = True
+                    self.end()
+                    return
+                if self.finished:
+                    return
+                self._iter_idx += 1
+                yield item
+                if self.finished:
+                    return
+                if slow:
+                    self._slow_path_step_body()
+                elif self._iter_idx >= self._next_measure_idx:
+                    probe()
+        except BaseException as error:
+            self._finish_after_exception(error)
+            raise
         finally:
             self._iteration_active = False
 

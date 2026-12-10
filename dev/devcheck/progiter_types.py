@@ -2,7 +2,7 @@
 
 Run: python -m mypy dev/devcheck/progiter_types.py
 """
-from typing import assert_type, Iterator
+from typing import assert_type, AsyncIterator, Iterator
 from progiter import ProgIter, ProgressManager, ProgressSnapshot, ProgressEvent
 from progiter.manager import ManagedProgIter
 
@@ -33,3 +33,18 @@ def consumer() -> None:
         with pm(total=1) as prog:
             prog.update()
     assert_type(events[0].snapshot, ProgressSnapshot)
+
+
+async def async_consumer() -> None:
+    async def source() -> AsyncIterator[int]:
+        yield 1
+    task = ProgIter(source())
+    assert_type(task, ProgIter[int])
+    assert_type(aiter(task), AsyncIterator[int])
+    async with ProgressManager(backend='none', measure=True) as pm:
+        async with pm(source()) as managed:
+            assert_type(managed, ManagedProgIter[int])
+            async for item in managed:
+                assert_type(item, int)
+    with ProgressManager(backend='none', measure=True) as pm:
+        assert_type(pm.map(str, [1, 2]), Iterator[str])

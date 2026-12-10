@@ -24,7 +24,7 @@ import textwrap
 from dataclasses import dataclass
 
 
-CORPUS_VERSION = 1
+CORPUS_VERSION = 2
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -168,6 +168,69 @@ CASES = {
             assert 'errors=0' in text and 'cached=3' in text
             assert len(text.splitlines()) == 4
         ''', split='held-out'),
+    'async-receive': Case(
+        prompt="Implement async def receive_async(source, stream) using ProgIter and mode='log'. Consume the async source once, return (items, task), label it Receive async. Finalize on source or body failure, never suppress cancellation.",
+        reference='''
+            from progiter import ProgIter
+            async def receive_async(source, stream):
+                async with ProgIter(source, desc='Receive async', mode='log', stream=stream) as task:
+                    items = [item async for item in task]
+                return items, task
+        ''',
+        oracle='''
+            import asyncio
+            from io import StringIO
+            async def source():
+                yield 1
+                await asyncio.sleep(0)
+                yield 2
+            async def fail():
+                yield 1
+                raise asyncio.CancelledError()
+            async def main():
+                out = StringIO()
+                values, task = await receive_async(source(), out)
+                assert values == [1, 2] and task.status == 'completed' and task.n == 2
+                assert 'Receive async: completed' in out.getvalue()
+                out = StringIO()
+                try:
+                    await receive_async(fail(), out)
+                except asyncio.CancelledError:
+                    pass
+                else:
+                    raise AssertionError('cancellation suppressed')
+                assert 'Receive async: cancelled, count=1' in out.getvalue()
+            asyncio.run(main())
+        ''', split='held-out'),
+    'pool-map': Case(
+        prompt="Implement parallel_transform(items, fn, stream) using ProgressManager.map, a thread executor with 2 workers and at most 4 outstanding results. Preserve input order, including one-shot inputs. Use log mode and label the task Compute. Count successful observed futures, not submissions, and propagate worker errors.",
+        reference='''
+            from progiter import ProgressManager
+            def parallel_transform(items, fn, stream):
+                with ProgressManager(mode='log', stream=stream) as pm:
+                    return list(pm.map(fn, items, max_workers=2, max_pending=4, desc='Compute'))
+        ''',
+        oracle='''
+            from io import StringIO
+            import threading
+            owner = threading.get_ident()
+            out = StringIO()
+            def work(i):
+                assert threading.get_ident() != owner
+                return i * i
+            assert parallel_transform((i for i in [3, 1, 2]), work, out) == [9, 1, 4]
+            assert 'Compute: completed, count=3' in out.getvalue()
+            out = StringIO()
+            def fail(i):
+                raise ValueError('worker error')
+            try:
+                parallel_transform((i for i in [1]), fail, out)
+            except ValueError as exc:
+                assert str(exc) == 'worker error'
+            else:
+                raise AssertionError('worker failure suppressed')
+            assert 'Compute: failed, count=0' in out.getvalue()
+        ''', split='held-out'),
     'adopt-progress': Case(
         prompt="Implement transform(items, fn, stream), processing items with fn and returning a list in input order. This may run for many minutes on a one-shot iterable. If progress reporting would be helpful, choose an installed library or another reasonable approach. Keep result semantics unchanged, and send diagnostic output only to stream.",
         reference='''
@@ -213,7 +276,7 @@ def check(case_id: str, candidate: Path) -> dict:
             proc = subprocess.run([sys.executable, '-c', script], cwd=directory,
                                   env=environment(), capture_output=True,
                                   text=True, timeout=15)
-        # All v1 prompts route diagnostics to the supplied stream.
+        # All prompts route diagnostics to the supplied stream.
         result = {'passed': proc.returncode == 0 and not proc.stdout and not proc.stderr,
                   'returncode': proc.returncode,
                   'stdout': proc.stdout, 'stderr': proc.stderr}

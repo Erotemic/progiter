@@ -5,7 +5,7 @@ ProgIter
 
 Fast, synchronous progress reporting for Python, with no mandatory runtime
 dependencies. Use the same API for a single loop, manually reported work,
-multiple tasks, and captured logs.
+multiple tasks, async sources, concurrent work, and captured logs.
 
 .. code:: python
 
@@ -92,6 +92,29 @@ All measuring backends share the same counting and lifecycle. Use
 non-measuring pass-through. For optional Rich output, install Rich and use
 ``backend='rich'``. Use ``backend='progiter'`` to force the synchronous plain
 backend regardless of optional packages.
+
+Async and executor integration
+------------------------------
+
+Wrap async sources using ``async for`` and ``async with ProgIter(source)``.
+For executor-based work, let the consuming thread own progress rather than
+sharing a progress object with workers:
+
+.. code:: python
+
+    from progiter import ProgressManager
+
+    with ProgressManager(mode='log') as pm:
+        values = list(pm.map(abs, [-1, -2, 3], max_workers=2, desc='Compute'))
+    assert values == [1, 2, 3]
+
+``pm.map`` counts successful observed future results, limits outstanding
+work with ``max_pending``, and returns input-ordered results by default.
+Use ``executor='process'`` for spawned process workers or pass an existing
+executor. Close a partially consumed map iterator using ``contextlib.closing``
+to release its owned pool. See the installed guide for ownership, failure,
+and cancellation details. ``pm.write`` routes informational messages through
+the manager's presentation policy.
 
 Structured progress for programs and agents
 -------------------------------------------

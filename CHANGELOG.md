@@ -76,6 +76,19 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   sweep. The rolling rate estimator remains the default; see
   `docs/planning/progiter_3_scheduler.md` for measurements and tradeoffs.
 
+### Added
+* Async iteration and async task/manager contexts use the same lifecycle and
+  measuring engine. Observed asyncio cancellation is distinct from failure;
+  configured sources that were never entered are not reported as exhausted.
+* Owner-driven `ProgressManager.map` supports thread pools, spawned process
+  pools, and borrowed executors, ordered/unordered results, bounded outstanding
+  work, and cooperative idle polling. Progress counts successful observed
+  futures; early closure cancels queued jobs without shutting down borrowed
+  pools. No worker mutates progress state.
+* `ProgressManager.write` routes messages through the manager's renderer;
+  repeated nesting of the same manager no longer closes its outer scope.
+  See `docs/planning/progiter_3_composition.md` for ownership and limitations.
+
 ## [Version: 2.1.0] - 
 
 ### Added

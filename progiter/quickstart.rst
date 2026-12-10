@@ -1,7 +1,7 @@
 ProgIter quick reference
 ========================
 
-Progress for Python loops, manual work, and multiple tasks. No mandatory
+Progress for Python loops, async sources, manual work, and multiple tasks. No mandatory
 runtime dependencies. The plain engine is synchronous. Install with
 ``pip install progiter``. For full signatures use ``help(ProgIter)`` and
 ``help(ProgressManager.progiter)``.
@@ -74,8 +74,8 @@ Early exit and failure
 
 Use with when the caller may break, raise, or be interrupted. A bare iterator
 cannot see exceptions in the caller's loop body; close() or a context ensures
-finalization. Observed KeyboardInterrupt is cancelled; other observed errors
-are failed. A bare break on a retained iterator does not close it automatically.
+finalization. Observed KeyboardInterrupt and asyncio.CancelledError are cancelled; other
+observed errors are failed. A bare break on a retained iterator does not close it automatically.
 The source's resources are still the caller's responsibility.
 
 Status values: created, running, completed, closed, cancelled, failed.
@@ -264,7 +264,92 @@ their display schedule. Sink and JSONL stream errors propagate, except that
 cleanup preserves an original application error. Do not reenter tasks from
 sinks. Do not mix ordinary print/log output or different renderer modes on
 a JSONL stream; the library cannot coordinate unrelated writes. There are no
-thread-safety or wall-clock heartbeat guarantees in this API.
+general thread-safety or wall-clock heartbeat guarantees in this API.
+
+Async sources and concurrent work
+---------------------------------
+
+Use async for with an async source. The same engine counts yielded items,
+reports outcomes and supports every measuring backend. async with records
+body exceptions and cancellation, even when the caller retains the iterator.
+
+.. code:: python
+
+    import asyncio
+    from progiter import ProgIter
+
+    async def source():
+        for item in range(3):
+            await asyncio.sleep(0)
+            yield item
+
+    async def main():
+        async with ProgIter(source(), desc='Receive', mode='log') as prog:
+            items = [item async for item in prog]
+        assert items == [0, 1, 2]
+        assert prog.n == 3 and prog.status == 'completed'
+
+    asyncio.run(main())
+
+The async adapter does not close the underlying async source for you. Use
+contextlib.aclosing for a caller-owned async generator with resources, and
+close or exhaust any retained progress iterator before reset(). An async
+context finalizes the progress task, not arbitrary resources. Output and
+callbacks are synchronous on the consuming event-loop thread; they must
+not block it for long. There is no concurrent access to a single task.
+
+For independent work, use ProgressManager.map() instead of updating a
+shared progress object from worker threads or processes.
+
+.. code:: python
+
+    from progiter import ProgressManager
+
+    with ProgressManager(mode='log') as pm:
+        values = list(pm.map(abs, [-3, -1, 2], max_workers=2, desc='Compute'))
+        pm.write('Results collected')
+    assert values == [3, 1, 2]
+
+map() is lazy and returns an iterator. It counts successful observed future
+results, which can be ahead of the results delivered to the caller. Results
+are returned in input order unless ordered=False (observed completion order,
+with arbitrary tie order). A worker or source failure propagates when observed,
+even in ordered mode. max_pending=32 by default bounds submitted but unconsumed
+work, including buffered results; set it independently of max_workers. It
+accepts executor='thread' (default), executor='process', or a caller-owned
+concurrent.futures.Executor. Process workers require picklable functions and
+arguments. Owned process pools use spawn; put the call under the usual
+if __name__ == '__main__' guard in scripts and use importable worker functions.
+For a custom process start context or pool lifetime, supply an existing pool.
+
+On early termination, explicitly close the map iterator to cancel queued
+work and shut down an owned pool. Running jobs cannot be forcibly cancelled;
+owned pools wait for them. Borrowed pools are never shut down and their
+running jobs may outlive the iterator.
+
+.. code:: python
+
+    from contextlib import closing
+    from progiter import ProgressManager
+
+    with ProgressManager(mode='log') as pm:
+        with closing(pm.map(abs, range(100), max_pending=4)) as results:
+            assert next(results) == 0
+
+While waiting for workers, map() polls every poll_interval=1.0 seconds by
+default (None disables polling). This lets the owner report idle observations
+without a background progress thread; it does not force an emitted record,
+interrupt a blocked source iterator, or run while the consumer processes a
+result. Disabled progress still runs the work but does not poll for progress.
+
+Call pm.write(message) on the progress owner for an informational message
+on the manager's default stream: legacy text on a fresh line, sanitized log
+text, JSONL info, or Rich console output. Silent/disabled managers suppress
+it. Do not mix arbitrary print/log records into a structured stream. It is
+not a global logging interceptor. Nested contexts of the same manager keep
+the outer scope active; only the outermost exit closes its remaining tasks.
+Keep manager lifetimes in one thread or non-overlapping async scopes. Separate
+Rich managers sharing a live display still share its console.
 
 Common options and methods
 --------------------------
@@ -293,5 +378,6 @@ Common options and methods
   their tqdm behavior. Not a full drop-in replacement.
 
 Type hints preserve iterable item types: ProgIter[T] and manager-created tasks
-iterate over T. Use a plain ProgIter when you only need one task. Async iteration, background heartbeat, and executor helpers
-are not implemented in this version.
+iterate over T (synchronous or asynchronous sources). Use a plain ProgIter
+when you only need one task. General synchronized manual updates and a
+background heartbeat are not implemented in this version.
