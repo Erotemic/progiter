@@ -42,6 +42,11 @@ not wall-clock guarantees: synchronous progress observes work only when code
 returns to it. Explicit refresh bypasses automatic log throttling. The default
 output is stdout; use ``stream=sys.stderr`` for scripts whose stdout is data.
 
+Default adaptive sampling keeps checking for workload changes throughout a
+run. ``max_probe_items=16`` (or ``PROGITER_MAX_PROBE_ITEMS``) bounds the gap
+between clock probes in items, not seconds. Smaller gaps favor responsiveness;
+``homogeneous=True`` opts into unbounded adaptive gaps for uniform workloads.
+
 Manual work and lifecycle
 -------------------------
 
@@ -87,6 +92,24 @@ All measuring backends share the same counting and lifecycle. Use
 non-measuring pass-through. For optional Rich output, install Rich and use
 ``backend='rich'``. Use ``backend='progiter'`` to force the synchronous plain
 backend regardless of optional packages.
+
+Structured progress for programs and agents
+-------------------------------------------
+
+.. code:: python
+
+    from progiter import ProgIter
+
+    with ProgIter(total=3, desc='Compute', mode='jsonl') as prog:
+        prog.update(3)
+    stats = prog.snapshot()
+    assert stats.completed == 3 and stats.status == 'completed'
+
+Use ``mode='jsonl'`` or ``PROGITER_MODE=jsonl`` for versioned structured events
+on a dedicated stream. Use ``event_sink=events.append`` to consume events in
+Python, including with a silent measuring manager. Snapshot timing and rate
+freshness are explicit; the library never claims that a sampled idle task is
+stuck. See the installed guide for the schema and lifecycle contract.
 
 Documentation without internet access
 -------------------------------------

@@ -77,13 +77,16 @@ Example:
 from __future__ import annotations
 
 import sys
+import os
 import time
 import collections
-from itertools import islice
 from types import TracebackType
 from typing import Any, Callable, Generic, Iterable, Iterator, Literal, Mapping, NamedTuple, Type, TypeVar, cast
 
 from progiter._log import LogPolicy, globally_disabled, requested_mode, resolve_mode
+from progiter._events import (ProgressSnapshot, ProgressEvent, ProgressStatus,
+                             EventKind, MetadataValue, finite, freeze_metadata,
+                             write_json_record)
 
 
 __all__ = [
@@ -97,7 +100,6 @@ default_timer: Callable[[], float] = time.perf_counter
 
 # A measurment takes place at a given iteration and posixtime.
 Measurement = collections.namedtuple('Measurement', ['idx', 'time'])
-ProgressStatus = Literal['created', 'running', 'completed', 'closed', 'cancelled', 'failed']
 
 
 class _ProgressSnapshot(NamedTuple):
@@ -105,7 +107,7 @@ class _ProgressSnapshot(NamedTuple):
 
     Counts reflect the current engine count; time and rate reflect the most
     recent observation. Creating a snapshot does not sample the clock or run
-    user-supplied extra callbacks. The public snapshot API belongs to M5.
+    user-supplied extra callbacks. Public observations add identity and freshness.
     """
 
     desc: str
@@ -318,7 +320,6 @@ class _TQDMCompat(object):
         self._status = 'created'
         self._run_uses_iterable = False
         self._source_exhausted = False
-        self._likely_homogeneous = None
         self._cursor_at_newline = True
         self._prev_msg_len = 0
         self._reset_internals()
@@ -339,6 +340,10 @@ class _TQDMCompat(object):
         """
         TQDM allows the user to set 'n' to control number of iterations
         """
+        # A backwards count correction must not postpone the next probe by
+        # more items than were outstanding before the correction.
+        if value < self._iter_idx and not self.finished:
+            self._next_measure_idx += value - self._iter_idx
         self._iter_idx = value
 
 
@@ -440,6 +445,10 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
                  rel_adjust_limit: float = 4.0, homogeneous: bool | str = 'auto',
                  timer: Callable[[], float] | None = None, *, mode: str | None = None,
                  min_interval: float | None = None, max_interval: float | None = None,
+                 max_probe_items: int | None = None,
+                 event_sink: Callable[[ProgressEvent], Any] | None = None,
+                 task_id: str | None = None, parent: ProgIter[Any] | None = None,
+                 unit: str = 'item', metadata: Mapping[str, MetadataValue] | None = None,
                  **kwargs: Any) -> None:
         """
         Configure a progress run. See the installed guide for common patterns.
@@ -510,7 +519,8 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
 
             rel_adjust_limit (float):
                 Maximum factor update frequency can be adjusted by in a single
-                step. default=4.0
+                step in explicit homogeneous mode (default 4.0). Auto mode
+                uses its own bounded probe adaptation.
 
             verbose (int):
                 verbosity mode, which controls clearline, adjust, and enabled. The
@@ -525,25 +535,54 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
                 Indicate if the iterable is likely to take a uniform or homogeneous
                 amount of time per iteration. When True we can enable a speed
                 optimization. When False, the time estimates are more accurate.
-                Default to "auto", which attempts to determine if it is safe to use
-                True. Has no effect if ``adjust`` is False.
+                Default "auto" continuously adapts clock-probe frequency, with
+                at most max_probe_items yielded items between probes. True
+                allows unbounded adaptive gaps for uniform workloads; False
+                measures every item. Has no effect if ``adjust`` is False.
+
+            max_probe_items (int | None):
+                Maximum yielded-item gap between clock probes in auto mode.
+                Omitted uses PROGITER_MAX_PROBE_ITEMS or 16. Smaller values
+                improve worst-case responsiveness
+                after workload changes; larger values reduce overhead. This
+                is not a wall-clock guarantee, and does not affect explicit
+                homogeneous or fixed-frequency modes.
 
             show_total (bool):
                 if True show total time.
 
             mode (str | None):
-                Output mode: legacy, terminal, log, or auto. Omitted uses
+                Output mode: legacy, terminal, log, jsonl, or auto. Omitted uses
                 PROGITER_MODE if set, otherwise the historical legacy format.
-                Auto chooses log for non-TTY streams. Log is append-only.
+                Auto chooses log for non-TTY streams. Log and JSONL are append-only.
 
             min_interval (float | None):
-                Minimum automatic log emission interval in seconds (default 10).
+                Minimum automatic log/JSONL emission interval in seconds (default 10).
                 Overrides PROGITER_MIN_INTERVAL. Explicit refresh bypasses it.
 
             max_interval (float | None):
-                Desired maximum log interval at observation opportunities
+                Desired maximum log/JSONL interval at observation opportunities
                 (default 60, or min_interval if larger). Overrides
                 PROGITER_MAX_INTERVAL. No background refresh is implied.
+
+            event_sink (Callable[[ProgressEvent], Any] | None):
+                Optional synchronous consumer of emitted lifecycle events. Works
+                with all measuring backends, including silent measurement.
+                Exceptions propagate; never reenter the task from a sink.
+
+            task_id (str | None):
+                Caller-specified task identity, otherwise generated lazily.
+                Each reset starts a new uniquely identified run.
+
+            parent (ProgIter | None):
+                Explicit parent task; links to its current run at construction.
+
+            unit (str):
+                Count unit in snapshots/events (default item). Does not scale
+                counts or change legacy rendering.
+
+            metadata (Mapping[str, MetadataValue] | None):
+                Optional copied, immutable string-keyed JSON scalar metadata.
 
             **kwargs:
                 Compatibility aliases: file, disable, miniters, mininterval,
@@ -596,17 +635,40 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
                    (verbose is None or verbose > 0) and not globally_disabled())
         if not isinstance(freq, int) or freq < 1:
             raise ValueError('freq (or miniters) must be a positive integer')
+        if max_probe_items is None:
+            try:
+                max_probe_items = int(os.environ.get('PROGITER_MAX_PROBE_ITEMS', '16'))
+            except ValueError as error:
+                raise ValueError('PROGITER_MAX_PROBE_ITEMS must be a positive integer') from error
+        if not isinstance(max_probe_items, int) or isinstance(max_probe_items, bool) or max_probe_items < 1:
+            raise ValueError('max_probe_items / PROGITER_MAX_PROBE_ITEMS must be a positive integer')
+        self.max_probe_items = max_probe_items
         if stream is None:
             stream = sys.stdout
 
         self.mode = resolve_mode(requested_mode(mode), stream)
         self._log_policy = (LogPolicy(min_interval, max_interval)
-                            if self.mode == 'log' else None)
+                            if self.mode in {'log', 'jsonl'} else None)
         if self._log_policy is not None:
             clearline = False
             # Keep sampling at least as frequently as the desired maximum
             # gap when the existing adaptive scheduler allows it.
             time_thresh = min(time_thresh, self._log_policy.max_interval)
+        if event_sink is not None and not callable(event_sink):
+            raise TypeError('event_sink must be callable')
+        if task_id is not None and (not isinstance(task_id, str) or not task_id):
+            raise ValueError('task_id must be a nonempty string')
+        if not isinstance(unit, str) or not unit:
+            raise ValueError('unit must be a nonempty string')
+        if parent is not None and not isinstance(parent, ProgIter):
+            raise TypeError('parent must be a ProgIter task')
+        self._event_task_id = task_id
+        self._event_run_id: str | None = None
+        self._parent_identity = parent._event_identity() if parent is not None else (None, None)
+        self._unit = unit
+        self._event_metadata = freeze_metadata(metadata)
+        self._event_sink = event_sink
+        self._structured_events = event_sink is not None or self.mode == 'jsonl'
         self.stream = stream
         self.iterable = iterable
         self.desc = desc
@@ -641,7 +703,6 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
         self._timer = timer
 
         self.homogeneous = homogeneous
-        self._likely_homogeneous: bool | None = None
 
         # indicates if the cursor is currently at the start of a line (True) or
         # if characters have been written with no newline yet.
@@ -747,6 +808,9 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
         """
         Initialize all variables used in the internal state
         """
+        self._event_run_id = None
+        self._event_sequence = 0
+        self._event_terminal = False
         if self._log_policy is not None:
             self._log_policy.reset()
         # Prepare for iteration
@@ -776,6 +840,8 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
         self._measure_timedelta = self.time_thresh
         self._display_timedelta = self.time_thresh
         self._next_measure_idx = self._iter_idx + self.freq
+        self._last_probe_time = 0.0
+        self._last_probe_idx = self.initial
 
         # Primary estimates
         self._est_seconds_left: float | None = None
@@ -810,9 +876,13 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
         if self.total is None:
             self.total = _infer_length(self.iterable)
         self._start_idx = self._iter_idx
+        if self.adjust and self.homogeneous == 'auto':
+            self.freq = 1 if self.time_thresh <= 0 else min(self.freq, self.max_probe_items)
         self._next_measure_idx = self._iter_idx + self.freq
         # Time progress was initialized
         self._start_time = self._timer()
+        self._last_probe_time = self._start_time
+        self._last_probe_idx = self._iter_idx
         # Last time measures were updated
         self._curr_measurement = Measurement(self._iter_idx, self._start_time)
 
@@ -820,7 +890,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
         if self.eta_window is not None and self.eta_window > 0:
             self._measurements = collections.deque([
                 self._curr_measurement
-            ], maxlen=self.eta_window)
+            ], maxlen=max(2, self.eta_window))
         else:
             self._measurements = collections.deque([
                 self._curr_measurement
@@ -883,6 +953,8 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
         self.finished = True
         self._status = status
         if not self.started:
+            if self._structured_events:
+                self._emit_event()
             return
         try:
             # Preserve the legacy successful output format. Other outcomes
@@ -902,6 +974,8 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
                     (self.show_times and self.show_eta and self._display_eta != self._est_seconds_left) or
                     (self.show_times and self.show_total and elapsed_changed)):
                 self.display_message()
+            elif self._structured_events:
+                self._emit_event()
         finally:
             self.ensure_newline()
 
@@ -919,36 +993,25 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             if self.finished:
                 return
             gen = iter(self.iterable)
-            # Keep distinct fast and slow loops; no extra wrapper generator on
-            # the hot path. A manual step is additive to the yielded count.
-            if self.adjust:
-                homogeneous: Any = self.homogeneous
-                if homogeneous == 'auto':
-                    yield from self._homogeneous_check(gen)
-                    if self.finished:
-                        return
-                    homogeneous = self._likely_homogeneous
-
-                if not homogeneous:
-                    for item in gen:
-                        self._iter_idx += 1
-                        yield item
-                        if self.finished:
-                            return
-                        self._slow_path_step_body()
-            else:
-                homogeneous = True
-
-            if homogeneous:
+            # Select the measurement path once. The fast loop does not need
+            # to test the mode or the first-display flag on every item.
+            if self.adjust and not self.homogeneous:
                 for item in gen:
                     self._iter_idx += 1
                     yield item
                     if self.finished:
                         return
-                    if self._force_next_display or self._iter_idx >= self._next_measure_idx:
-                        self._measure_time()
-                        if self._force_next_display or self._display_timedelta >= self.time_thresh:
-                            self._scheduled_display()
+                    self._slow_path_step_body()
+            else:
+                probe = (self._auto_probe if self.adjust and self.homogeneous == 'auto'
+                         else self._frequency_probe)
+                for item in gen:
+                    self._iter_idx += 1
+                    yield item
+                    if self.finished:
+                        return
+                    if self._iter_idx >= self._next_measure_idx:
+                        probe()
         except BaseException as error:
             self._finish_after_exception(error)
             raise
@@ -959,35 +1022,56 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
         finally:
             self._iteration_active = False
 
-    def _homogeneous_check(self, gen: Iterable[_T]) -> Iterator[_T]:
-        # NOTE: We could have a more complex heuristic with negligable
-        # overhead and more robustness that checks every n iterations
-        # that such that the time call overhead would be negligable.
-        # To do this we would need a semi-fast mode that does the fast
-        # mode for a fixed number of iterations and then rechecks the
-        # slow mode. Or something like that.
-        # NOTE: We could also try to find a pseudo property to check to
-        # see if things are changing. Is this faster than a call to
-        # time.time?
-        # Take a few steps in the slow path and then check to see
-        # if we should continue or do go down the fast path.
-        num_initial_steps = 5
+    def _frequency_probe(self) -> None:
+        """Explicit homogeneous/fixed-frequency mode, with legacy scheduling."""
+        self._measure_time()
+        if self._force_next_display or self._display_timedelta >= self.time_thresh:
+            self._scheduled_display()
 
-        # A call to time is 50ns, we can accept the overhead if it
-        # is only .01% of the total loop time
-        overhead_threshold = 50e-9 * 10_000
+    def _schedule_auto_probe(self, now: float) -> None:
+        """Adapt a bounded count gap from the most recent clock observation.
 
-        slowest = 0.0
-        for item in islice(gen, num_initial_steps):
-            self._iter_idx += 1
-            yield item
-            if self.finished:
-                return
-            self._slow_path_step_body()
-            slowest = max(slowest, self._measure_timedelta)
+        Clock probing and statistical sampling are independent. Fast probes
+        normally do only a clock read and a few scalar operations.
+        """
+        dt = now - self._last_probe_time
+        count = self._iter_idx - self._last_probe_idx
+        target = self.time_thresh * 0.25
+        cap = self.max_probe_items
+        gap = min(self.freq, cap)
+        if target <= 0 or count < 0:
+            gap = 1
+        elif count > 0:
+            if dt > target:
+                # Reduce immediately after a slow observation. Growth is
+                # deliberately conservative; shrinking need not be.
+                gap = max(1, min(gap, int(target * count / dt)))
+            elif gap < cap and dt < target * 0.5:
+                gap = min(cap, gap * 2)
+        self.freq = gap
+        self._last_probe_idx = self._iter_idx
+        self._last_probe_time = now
+        self._next_measure_idx = self._iter_idx + gap
 
-        # We are moving fast, take the faster path
-        self._likely_homogeneous = (slowest < overhead_threshold)
+    def _auto_probe(self) -> None:
+        """Check time often; update rate statistics only at a useful cadence."""
+        now = self._timer()
+        # Four statistical observations per target display interval, when
+        # work permits. Zero threshold retains eager observation behavior.
+        target = self.time_thresh * 0.25
+        if (now - self._curr_measurement.time >= target or self._force_next_display or
+                now - self._display_measurement.time >= self.time_thresh):
+            self._measure_time(now=now)
+            if self._force_next_display or self._display_timedelta >= self.time_thresh:
+                self._scheduled_display()
+        elif self.freq == self.max_probe_items and now - self._last_probe_time <= target:
+            # Common steady fast-loop case: no frequency arithmetic or second
+            # method call. Keep the observation anchor for detecting slowdowns.
+            self._last_probe_time = now
+            self._last_probe_idx = self._iter_idx
+            self._next_measure_idx = self._iter_idx + self.freq
+        else:
+            self._schedule_auto_probe(now)
 
     def _slow_path_step_body(self, force: bool = False) -> None:
         # In the slow path, we don't make any assumption about how long
@@ -1053,22 +1137,24 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
         min_freq = int(self.freq // rel_limit)
         self.freq = max(min(new_freq, max_freq), min_freq, 1)
 
-    def _measure_time(self) -> None:
+    def _measure_time(self, now: float | None = None) -> None:
         """
         Measures the current time and update info about how long we've been
         waiting since the last iteration was displayed.
         """
         _prev_measurement = self._measurements[-1]
+        if now is None:
+            now = self._timer()
         if _prev_measurement.idx == self._iter_idx:
-            # Cooperative log observations (e.g. update(0)) advance elapsed
-            # time without inventing a count or corrupting the rate window.
-            if self._log_policy is not None:
-                now = self._timer()
-                self._total_seconds = now - self._start_time
-                self._display_timedelta = now - self._display_measurement.time
+            # Cooperative observations advance elapsed without inventing a
+            # count or replacing the last progress sample.
+            self._total_seconds = now - self._start_time
+            self._display_timedelta = now - self._display_measurement.time
+            if self.adjust and self.homogeneous == 'auto':
+                self._schedule_auto_probe(now)
             return
 
-        _curr_measurement = Measurement(self._iter_idx, self._timer())
+        _curr_measurement = Measurement(self._iter_idx, now)
 
         self._curr_measurement = _curr_measurement
         self._measurements.append(_curr_measurement)
@@ -1098,25 +1184,32 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
 
         self._update_eta()
 
-        # Adjust frequency to stay within time_thresh
-        if self.adjust and (self._measure_timedelta < self.time_thresh or
-                            self._measure_timedelta > self.time_thresh * 2.0):
-            self._adjust_frequency()
+        # Update the schedule only after recording the rate sample.
+        if self.adjust and self.homogeneous == 'auto':
+            self._schedule_auto_probe(now)
+        else:
+            if self.adjust and self.homogeneous and (self._measure_timedelta < self.time_thresh or
+                                                     self._measure_timedelta > self.time_thresh * 2.0):
+                self._adjust_frequency()
+            self._next_measure_idx = self._iter_idx + self.freq
+        # A manual step/refresh may have measured ahead of the pending first
+        # automatic display; keep that display eligible at the next yield.
+        if self._force_next_display and (not self.adjust or self.homogeneous):
+            self._next_measure_idx = min(self._next_measure_idx, self._iter_idx + 1)
 
-        # Mark when our next measurement should be in "fast mode"
-        self._next_measure_idx = self._iter_idx + self.freq
-
-    def _update_eta(self) -> None:
+    def _calculate_eta(self) -> float | None:
         total = self.total
         remaining = None if total is None or total < 0 else total - self._iter_idx
         if self._status in {'closed', 'cancelled', 'failed'} or remaining is None:
-            self._est_seconds_left = None
-        elif remaining <= 0:
-            self._est_seconds_left = 0.0
-        elif self.finished or self._iters_per_second <= 0:
-            self._est_seconds_left = None
-        else:
-            self._est_seconds_left = remaining / self._iters_per_second
+            return None
+        if remaining <= 0:
+            return 0.0
+        if self.finished or not self._iters_per_second > 0 or finite(self._iters_per_second) is None:
+            return None
+        return remaining / self._iters_per_second
+
+    def _update_eta(self) -> None:
+        self._est_seconds_left = self._calculate_eta()
 
     def _snapshot(self) -> _ProgressSnapshot:
         self._update_eta()
@@ -1128,6 +1221,73 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             initial=self.initial, elapsed=self._total_seconds,
             rate=self._iters_per_second, eta=self._est_seconds_left,
         )
+
+    def _event_identity(self) -> tuple[str, str]:
+        # Allocate identifiers only when a public observation needs them.
+        # Do not use Rich's task_id, which is a presentation row identifier.
+        if self._event_task_id is None or self._event_run_id is None:
+            from uuid import uuid4
+            if self._event_task_id is None:
+                self._event_task_id = uuid4().hex
+            self._event_run_id = uuid4().hex
+        return self._event_task_id, self._event_run_id
+
+    def snapshot(self, *, fresh: bool = True) -> ProgressSnapshot:
+        """Return immutable state without rendering or changing the scheduler.
+
+        A fresh observation reads the clock only while running. The count is
+        always current; rate and ETA use existing samples, not a new rate
+        measurement. Pass fresh=False to avoid even the clock read. Terminal
+        timing is frozen. Disabled iteration does not measure. A parent is
+        linked to the run current when the child was constructed.
+        """
+        task_id, run_id = self._event_identity()
+        parent_id, parent_run_id = self._parent_identity
+        elapsed = sample_elapsed = seconds_since_progress = rate = eta = None
+        sampled_count = None
+        if self.started:
+            elapsed = finite(self._timer() - self._start_time
+                             if fresh and not self.finished else self._total_seconds)
+            sampled_count = self._curr_measurement.idx
+            sample_elapsed = finite(self._curr_measurement.time - self._start_time)
+            if (elapsed is not None and sample_elapsed is not None and
+                    sampled_count == self._iter_idx):
+                seconds_since_progress = max(0.0, elapsed - sample_elapsed)
+            if self._iters_per_second > 0:
+                rate = finite(self._iters_per_second)
+            eta = finite(self._calculate_eta())
+        total = self.total
+        return ProgressSnapshot(
+            task_id=task_id, run_id=run_id, parent_id=parent_id,
+            parent_run_id=parent_run_id, desc=str(self.desc or ''),
+            status=self._status, enabled=self.enabled,
+            counting='yield' if self._run_uses_iterable or self.iterable is not None else 'manual',
+            unit=self._unit, completed=self._iter_idx,
+            total=total if total is not None and total >= 0 else None,
+            initial=self.initial, elapsed=elapsed, sampled_count=sampled_count,
+            sample_elapsed=sample_elapsed, rate=rate, eta=eta,
+            seconds_since_progress=seconds_since_progress,
+            extra=self.extra if isinstance(self.extra, str) and self.extra else None,
+            metadata=self._event_metadata)
+
+    def _emit_event(self) -> None:
+        if self._event_terminal:
+            return
+        kind: EventKind
+        if self._status == 'running':
+            kind = 'start' if self._event_sequence == 0 else 'progress'
+        else:
+            kind = 'terminal'
+            # Never retry terminal delivery after a sink error (a sink may
+            # already have consumed the record before raising).
+            self._event_terminal = True
+        self._event_sequence += 1
+        event = ProgressEvent(kind, self._event_sequence, self.snapshot(fresh=False))
+        if self.mode == 'jsonl':
+            write_json_record(self.stream, event.to_dict())
+            self._cursor_at_newline = True
+        if self._event_sink is not None:
+            self._event_sink(event)
 
     def _message_template_key(self) -> tuple[Any, ...]:
         return (self.total, self.chunksize, self.clearline, self.show_percent,
@@ -1253,6 +1413,10 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             >>> print(repr(self.format_message_parts()[1]))
             ' 1.00% of 10x100... '
         """
+        if self.mode == 'jsonl':
+            # Formatting is a preview, not an event delivery/sequence change.
+            from progiter._events import json_record
+            return '', json_record(self.snapshot(fresh=False).to_dict()), AT_END
         if self._log_policy is not None:
             return '', self._log_policy.format(self, self._snapshot()), AT_END
         from datetime import timedelta
@@ -1364,19 +1528,26 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
     def _display_sample(self, automatic: bool) -> None:
         # Log observations can advance elapsed time even with no new count.
         if (self._curr_measurement.idx != self._iter_idx or
-                (self._log_policy is not None and not automatic and not self.finished)):
+                ((self._log_policy is not None or self._structured_events) and not automatic and not self.finished)):
             self._measure_time()
 
         if self._log_policy is None:
+            if self._structured_events:
+                self._emit_event()
             self._render_message()
-            self._display_measurement = self._curr_measurement
+            self._display_measurement = Measurement(self._iter_idx, self._start_time + self._total_seconds)
         else:
             # The scheduler's observation clock is separate from the log
             # policy's last emitted record. Suppression does not erase it.
             snap = self._snapshot()
             if not automatic or self._log_policy.should_emit(
                     snap, show_eta=self.show_times and self.show_eta):
-                self._render_message()
+                if self._structured_events:
+                    self._emit_event()
+                if self.mode == 'jsonl':
+                    self._log_policy.last = snap
+                else:
+                    self._render_message()
             self._display_measurement = Measurement(
                 self._iter_idx, self._start_time + self._total_seconds)
         self._display_template_key = self._message_template_key()

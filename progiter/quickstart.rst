@@ -155,7 +155,8 @@ Output and environment
 Use mode='log' for captured logs, CI, and coding agents, including under a PTY.
 mode='auto' selects terminal on interactive streams (unless TERM=dumb), log
 otherwise. mode='terminal' uses existing terminal formatting; mode='legacy'
-is the historical default. The default destination is stdout; use stream=
+is the historical default. mode='jsonl' emits versioned JSON objects, one per
+line, with the same sparse policy as log. The default destination is stdout; use stream=
 (or file=) to select another text stream. Use stderr when stdout carries data.
 
 .. code:: python
@@ -171,7 +172,9 @@ Set environment policy before constructing tasks, for example:
 .. code:: bash
 
     PROGITER_MODE=log PROGITER_MIN_INTERVAL=10 PROGITER_MAX_INTERVAL=60 python my_script.py
+    PROGITER_MODE=jsonl python my_script.py
     PROGITER_DISABLE=1 python my_script.py
+    PROGITER_MAX_PROBE_ITEMS=4 python my_script.py
 
 Explicit task settings override manager defaults, then environment, then
 library defaults. PROGITER_DISABLE=1 overrides all enabling. Explicit Rich
@@ -183,13 +186,101 @@ opportunities, not a deadline. A synchronous iterator cannot report while
 blocked inside user code or guarantee a wall-clock heartbeat. "No count change"
 means only no change between observations, not proof of a stuck process.
 
+Structured observations and events
+----------------------------------
+
+Every measuring task has snapshot(), including Rich and silent tasks.
+Snapshots are immutable; to_dict() returns a detached JSON-compatible dict.
+
+.. code:: python
+
+    from progiter import ProgIter
+
+    with ProgIter(total=12, unit='byte', mode='log') as prog:
+        prog.update(12)
+    stats = prog.snapshot()
+    assert stats.completed == 12 and stats.status == 'completed'
+    assert stats.unit == 'byte'
+
+snapshot() reads the clock while running, but does not render, change the
+scheduler, or recompute the sampled rate. snapshot(fresh=False) does not read
+the clock. completed is current; sampled_count and sample_elapsed identify the
+last count-changing sample (or start). elapsed, sample_elapsed, eta, rate and
+seconds_since_progress use seconds or count units per second; missing values
+are None. seconds_since_progress is time since the last sampled count change
+when the current count agrees with the sample, not proof of a stall. If the
+count differs, it is None. Terminal timing is frozen. A disabled task has no
+timing samples and does not count iterated items. The initial offset is
+included in completed. The rate uses the existing estimator and does not
+include any chunksize scaling.
+
+For machine consumers, use a dedicated text stream and mode='jsonl'.
+
+.. code:: python
+
+    import io
+    import json
+    from progiter import ProgIter
+
+    stream = io.StringIO()
+    with ProgIter(total=2, mode='jsonl', stream=stream, task_id='index') as prog:
+        prog.update(2)
+    records = [json.loads(line) for line in stream.getvalue().splitlines()]
+    assert records[0]['event'] == 'start'
+    assert records[-1]['event'] == 'terminal'
+    assert records[-1]['status'] == 'completed'
+    assert records[-1]['schema_version'] == 1
+
+For direct integration, pass a callable event_sink. The sink receives a
+ProgressEvent, whose snapshot is the same public observation and whose
+to_dict() and to_json() methods serialize the event. This works without text
+output using a silent measuring manager:
+
+.. code:: python
+
+    from progiter import ProgressManager
+
+    events = []
+    with ProgressManager(backend='none', measure=True, event_sink=events.append) as pm:
+        with pm(total=1, task_id='parent') as parent:
+            for item in pm(range(2), parent=parent, unit='image', metadata={'group': 1}):
+                pass
+            parent.update()
+    assert events[-1].event == 'terminal'
+    assert events[-1].snapshot.status == 'completed'
+
+Task IDs are stable for the object's lifetime; run IDs change on reset.
+The optional parent=task links to the parent's current run at construction.
+Sequences start at 1 for each run. Events are start, progress and terminal;
+closing a never-started measured task emits only a terminal event. A manager's
+update_info() emits a separate info record in JSONL mode (not a lifecycle
+callback). Unknown/nonfinite estimates serialize as null. Metadata accepts
+string keys and JSON scalar values only. Static postfix text is included;
+dynamic extra callbacks are not evaluated by snapshots or JSONL.
+
+Event sinks are synchronous and run only at emission opportunities, not per
+item. JSONL and log callbacks follow the sparse policy; other backends follow
+their display schedule. Sink and JSONL stream errors propagate, except that
+cleanup preserves an original application error. Do not reenter tasks from
+sinks. Do not mix ordinary print/log output or different renderer modes on
+a JSONL stream; the library cannot coordinate unrelated writes. There are no
+thread-safety or wall-clock heartbeat guarantees in this API.
+
 Common options and methods
 --------------------------
 
 * desc: label; total: expected count, inferred when omitted; initial: offset.
 * enabled=True; disable=True is a compatibility alias for disabling.
-* time_thresh=2.0: desired legacy sampling/display interval in seconds;
-  homogeneous=False favors clock responsiveness over fast-loop sampling.
+* time_thresh=2.0: desired sampling/display interval in seconds.
+  Default homogeneous='auto' adapts throughout the run. max_probe_items
+  (environment PROGITER_MAX_PROBE_ITEMS, default 16) bounds yielded items
+  between clock probes, not elapsed seconds. Set it to 1 for a clock check
+  after every item, or choose a larger gap for cheap, predictable loops.
+  homogeneous=True allows unbounded adaptive gaps; homogeneous=False
+  measures rate every item; adjust=False uses a fixed freq. None of these
+  options can observe work while user code is blocked.
+* eta_window=64: rolling rate over at most 64 measurements (not items);
+  eta_window=None uses cumulative throughput.
 * verbose=0 disables; 1 redraws; 2 uses new lines; 3 fixes frequency.
   Prefer mode='log' for sparse logs, not verbose=3.
 * show_percent, show_rate, show_eta, show_total: display controls (default True).
@@ -202,6 +293,5 @@ Common options and methods
   their tqdm behavior. Not a full drop-in replacement.
 
 Type hints preserve iterable item types: ProgIter[T] and manager-created tasks
-iterate over T. Use a plain ProgIter when you only need one task. Public
-snapshot/JSONL, async iteration, background heartbeat, and executor helpers
+iterate over T. Use a plain ProgIter when you only need one task. Async iteration, background heartbeat, and executor helpers
 are not implemented in this version.

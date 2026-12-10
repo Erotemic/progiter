@@ -494,7 +494,7 @@ def check_issue_32_non_homogeneous_time_threshold_prints():
         import pandas as pd
         import rich
         print('fake_stream.messages = {}'.format(ub.urepr(fake_stream.messages, nl=1)))
-        print(f'prog._likely_homogeneous={prog._likely_homogeneous}')
+        print(f'prog.homogeneous={prog.homogeneous}')
         rich.print(pd.Series(static_state))
         df = pd.DataFrame(states)
         df['displayed'] = df['n_disp'].diff().astype(bool)

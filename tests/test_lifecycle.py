@@ -186,7 +186,6 @@ def test_nested_plain_format_cache():
     outer.close()
 
 
-@pytest.mark.xfail(strict=True, reason='M6: auto sampling may miss workload changes')
 def test_auto_sampling_recovers_after_speed_change():
     clock = Clock()
     p = make(iterable=range(100000), timer=clock, time_thresh=2)

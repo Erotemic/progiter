@@ -51,6 +51,31 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   oracles. See `docs/planning/progiter_3_discoverability.md` for validation
   and outstanding model/static-type evaluation work.
 
+### Added
+* Public immutable `ProgressSnapshot` and `ProgressEvent`, with explicit
+  count/timing freshness, task/run identity, parent links, unit and scalar
+  metadata. `snapshot()` observes without rendering or modifying scheduling.
+* `mode='jsonl'` / `PROGITER_MODE=jsonl` and optional synchronous `event_sink`
+  callbacks for all measuring backends, including silent measurement. JSONL
+  uses the existing sparse log emission policy and a versioned strict schema.
+  See `docs/planning/progiter_3_events.md` for lifecycle and wire semantics.
+
+### Changed
+* Default homogeneous='auto' continuously adapts a bounded clock-probe gap
+  instead of classifying the first five iterations once. Statistical rate
+  samples are decoupled from cheap clock probes and display scheduling.
+  Set `max_probe_items` / `PROGITER_MAX_PROBE_ITEMS` (default 16) to tune the
+  latency/overhead tradeoff. Explicit homogeneous and fixed-frequency modes
+  remain available. The bound is in items, never a wall-clock guarantee.
+* Removed the first-display flag check from the fast per-item path and
+  unnecessary frequency adjustment from the explicit per-item path.
+* Zero-count manual observations update elapsed time without replacing the
+  last rate sample across all renderers. A positive `eta_window=1` now uses
+  the last interval instead of producing a permanently zero rate.
+* Added deterministic scheduling/ETA simulation and a real runtime probe-gap
+  sweep. The rolling rate estimator remains the default; see
+  `docs/planning/progiter_3_scheduler.md` for measurements and tradeoffs.
+
 ## [Version: 2.1.0] - 
 
 ### Added
