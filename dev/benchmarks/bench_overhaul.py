@@ -47,6 +47,7 @@ def main():
             'disabled': lambda: ProgIter(range(args.items), enabled=False),
             'default': lambda: ProgIter(range(args.items), stream=stream),
             'log': lambda: ProgIter(range(args.items), stream=stream, mode='log'),
+            'terminal': lambda: ProgIter(range(args.items), stream=stream, mode='terminal', ncols=80),
             'jsonl': lambda: ProgIter(range(args.items), stream=stream, mode='jsonl'),
             'callback': lambda: ProgIter(range(args.items), stream=stream, event_sink=lambda event: None),
             'homogeneous': lambda: ProgIter(range(args.items), stream=stream,

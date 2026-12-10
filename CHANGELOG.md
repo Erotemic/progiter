@@ -6,6 +6,15 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased - ProgIter 3 development]
 
+### Added
+* A dependency-free width-aware renderer for explicit `mode='terminal'` and
+  interactive `mode='auto'`: compact ASCII progress bars, IEC byte counts and
+  rates, readable durations, Unicode-aware clipping, and explicit final
+  outcomes. Optional `ncols` fixes the width; otherwise size is queried from
+  the destination stream at display time. Legacy, log, JSONL, and the
+  historical default selection remain unchanged. See
+  `docs/planning/progiter_3_terminal.md`.
+
 ### Changed
 * Plain ProgIter has explicit observed lifecycle status and lazy manual start.
   Repeated begin/close calls during the appropriate lifecycle are idempotent;

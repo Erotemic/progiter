@@ -619,7 +619,7 @@ tracked. Avoid a long-lived parallel implementation of the entire library.
 | M6: Scheduling and performance | P1 | Adaptive sampling, workload simulator, estimator comparisons, hot-path optimizations; measured overhead/responsiveness improvements. |
 | M7: Composition | P1/P2 | Robust manager nesting, safe logging, optional synchronized updates, async and executor integration; real integration tests. |
 | M7c: API consolidation | P0 | Canonical context-free usage, configured execution adapter, unified mode selector, ordered exceptions, compositional usability fixtures; see `progiter_3_api_consolidation.md`. |
-| M8: Presentation | P2 | Dependency-free terminal renderer polish, unit/byte formatting, optional notebook/heartbeat features as justified. A minimal terminal/legacy path remains throughout. |
+| M8: Presentation | P2 | Width-aware dependency-free terminal renderer, readable durations, IEC byte units, safe single-line fields, explicit terminal outcomes; see `progiter_3_terminal.md`. Notebook and background refresh remain optional future work. |
 | M9: Acceleration | P3 | Optional native implementation only if benchmark evidence supports it; wheel/fallback and semantic parity checks. Not required for 3.0. |
 | M10: Release | P0 gate | Migration guide, compatibility and benchmark reports, executable documentation, packaging verification, and release candidate. |
 

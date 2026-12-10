@@ -451,6 +451,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
                  event_sink: Callable[[ProgressEvent], Any] | None = None,
                  task_id: str | None = None, parent: ProgIter[Any] | None = None,
                  unit: str = 'item', metadata: Mapping[str, MetadataValue] | None = None,
+                 ncols: int | None = None,
                  **kwargs: Any) -> None:
         """
         Configure a progress run. See the installed guide for common patterns.
@@ -588,8 +589,14 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
                 Explicit parent task; links to its current run at construction.
 
             unit (str):
-                Count unit in snapshots/events (default item). Does not scale
-                counts or change legacy rendering.
+                Count unit in snapshots/events (default item). Terminal mode
+                displays the unit and scales byte counts/rates to IEC units.
+                Counts in the engine and legacy rendering remain unchanged.
+
+            ncols (int | None):
+                Fixed terminal width in columns (positive integer). Omitted
+                uses the output stream terminal size on each render, then
+                COLUMNS or 80. Only affects terminal presentation.
 
             metadata (Mapping[str, MetadataValue] | None):
                 Optional copied, immutable string-keyed JSON scalar metadata.
@@ -657,6 +664,9 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             stream = sys.stdout
 
         self.mode = resolve_mode(requested_mode(mode), stream)
+        if ncols is not None and (not isinstance(ncols, int) or isinstance(ncols, bool) or ncols < 1):
+            raise ValueError('ncols must be a positive integer or None')
+        self.ncols = ncols
         if self.mode == 'rich':
             raise ValueError("mode='rich' requires ProgressManager(mode='rich')")
         if self.mode == 'silent':
@@ -1020,7 +1030,8 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             self._update_eta()
             elapsed_changed = (self._total_seconds != self._display_elapsed if self._microseconds
                                else int(self._total_seconds) != int(self._display_elapsed))
-            if (self._log_policy is not None or self._always_render_final or status != 'completed' or
+            if (self._log_policy is not None or self.mode == 'terminal' or
+                    self._always_render_final or status != 'completed' or
                     self._iter_idx != self._display_measurement.idx or
                     self._display_template_key != self._message_template_key() or
                     (self.show_times and self.show_eta and self._display_eta != self._est_seconds_left) or
@@ -1509,6 +1520,10 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             return '', json_record(self.snapshot(fresh=False).to_dict()), AT_END
         if self._log_policy is not None:
             return '', self._log_policy.format(self, self._snapshot()), AT_END
+        if self.mode == 'terminal':
+            from progiter._terminal import format_terminal, terminal_width
+            msg = format_terminal(self, self._snapshot(), terminal_width(self.stream, self.ncols))
+            return (CLEAR_BEFORE, msg, '') if self.clearline else ('', msg, AT_END)
         from datetime import timedelta
         if self._msg_template_key != self._message_template_key():
             self._update_message_template()
@@ -1654,8 +1669,26 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
         if self._log_policy is not None:
             self._log_policy.emit(self, self._snapshot())
             return
+        if self.mode == 'terminal':
+            from progiter._terminal import cell_width, format_terminal, supports_erase, terminal_width
+            width = terminal_width(self.stream, self.ncols)
+            msg = format_terminal(self, self._snapshot(), width)
+            msg_len = cell_width(msg)
+            if self.clearline:
+                if supports_erase(self.stream):
+                    self._write(CLEAR_BEFORE + msg + '\x1b[K')
+                else:
+                    # Never pad beyond the current terminal width after resize.
+                    padding = max(0, min(self._prev_msg_len, width - 1) - msg_len)
+                    self._write(CLEAR_BEFORE + msg + ' ' * padding)
+            else:
+                self._write(msg + AT_END)
+            self._prev_msg_len = msg_len
+            self._cursor_at_newline = not self.clearline
+            self._tryflush()
+            return
         before, msg, after = self.format_message_parts()
-        msg_len = len(msg)  # TODO account for unicode
+        msg_len = len(msg)  # Legacy format uses historical codepoint padding.
         if self.clearline:
             padding = self._prev_msg_len - msg_len
             if padding > 0:

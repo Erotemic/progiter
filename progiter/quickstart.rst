@@ -180,8 +180,8 @@ Output and environment
 
 Use mode='log' for captured logs, CI, and coding agents, including under a PTY.
 mode='auto' selects terminal on interactive streams (unless TERM=dumb), log
-otherwise. mode='terminal' uses existing terminal formatting; mode='legacy'
-is the historical default. mode='jsonl' emits versioned JSON objects, one per
+otherwise. mode='terminal' provides a width-aware single-line display;
+mode='legacy' is the historical default and keeps the old formatting. mode='jsonl' emits versioned JSON objects, one per
 line, with the same sparse policy as log. mode='silent' keeps measurement
 and callbacks without output. mode='rich' is available on ProgressManager
 only, requires Rich, and is not a portable environment setting for scripts
@@ -195,6 +195,39 @@ that also construct standalone ProgIter tasks. The default destination is stdout
 
     for item in ProgIter(range(3), mode='log', stream=sys.stderr):
         print(item)
+
+Terminal presentation
+~~~~~~~~~~~~~~~~~~~~~
+
+The terminal renderer adapts to the selected stream's width on each display,
+without a background thread. It shows a compact bar and percentage for known
+positive totals, exact integer counts for ordinary work, readable durations,
+rate, ETA, and the observed final outcome. Narrow windows drop optional fields
+before clipping counts or outcomes. Descriptions and postfixes are single-line
+and bounded. Set ncols= to override width; otherwise use the output stream's
+terminal size, then COLUMNS or 80. One column is reserved to avoid autowrap.
+Use clearline=False for newline-delimited terminal snapshots instead of redraws;
+prefer mode='log' for sparse captured output.
+
+.. code:: python
+
+    from progiter import ProgIter
+
+    prog = ProgIter(total=1024 * 1024, unit='byte', desc='Transfer',
+                    mode='terminal', ncols=80)
+    prog.update(512 * 1024)
+    prog.update(512 * 1024)
+    prog.close()
+    assert prog.snapshot().completed == 1024 * 1024
+
+Byte units ('byte', 'bytes', 'B') are displayed using B, KiB, MiB, GiB, etc.
+Other units are used verbatim and rates may use decimal engineering prefixes.
+These are presentation choices; the snapshot, event schema, and accounting
+continue to use unscaled counts and rates. Legacy, log, and JSONL keep their
+existing formatting. show_percent, show_times, show_rate, show_eta, show_total,
+and show_wall still control the corresponding fields. Terminal formatting uses
+standard-library Unicode width estimates and an ASCII bar, not exact grapheme
+segmentation; complex emoji and terminal-specific widths are best effort.
 
 Set environment policy before constructing tasks, for example:
 

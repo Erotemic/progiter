@@ -94,6 +94,11 @@ All measuring backends share the same counting and lifecycle. Use
 for non-measuring pass-through. For optional Rich output, install Rich and
 use ``ProgressManager(mode='rich')``. Explicit ``mode='auto'`` selects the
 plain terminal or log renderer. Historical backend options remain supported.
+The dependency-free terminal renderer adapts to the output stream's width,
+shows a compact progress bar, readable durations and rates, and explicit final
+outcomes. Use ``unit='byte'`` for IEC byte display and ``ncols=80`` for a fixed
+width; snapshots still contain the original counts. ``mode='legacy'`` preserves
+the historical format. The default selection has not changed in this milestone.
 
 Async and executor integration
 ------------------------------
