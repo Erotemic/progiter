@@ -83,6 +83,7 @@ import collections
 from types import TracebackType
 from typing import Any, AsyncIterable, AsyncIterator, Callable, Generic, IO, Iterable, Iterator, Literal, Mapping, NamedTuple, Type, TypeVar, cast
 
+from progiter._kernel import PythonState, native_kernel
 from progiter._manual import ProgressUpdates, ProgressStream, _S
 from progiter._log import LogPolicy, globally_disabled, requested_mode, resolve_mode
 from progiter._events import (ProgressSnapshot, ProgressEvent, ProgressStatus,
@@ -431,8 +432,68 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
     rel_adjust_limit: float
     extra: Any
     started: bool
-    finished: bool
     homogeneous: bool | str
+
+    # Only known implementations may bypass the Python attribute protocol.
+    # Subclasses can override accounting fields or attribute hooks; they keep
+    # the generic loop unless explicitly audited and registered here.
+    _kernel_compatible = True
+
+    @property
+    def _iter_idx(self) -> int:
+        return self._hot.count
+
+    @_iter_idx.setter
+    def _iter_idx(self, value: int) -> None:
+        self._hot.count = value
+
+    @property
+    def _next_measure_idx(self) -> int:
+        return self._hot.deadline
+
+    @_next_measure_idx.setter
+    def _next_measure_idx(self, value: int) -> None:
+        self._hot.deadline = value
+
+    @property
+    def finished(self) -> bool:
+        return self._hot.finished
+
+    @finished.setter
+    def finished(self, value: bool) -> None:
+        self._hot.finished = value
+
+    def __getstate__(self) -> Any:
+        # Keep the historical serialized field names and never serialize a
+        # native object. Shallow copying a task must not share its hot state.
+        if hasattr(object, '__getstate__'):
+            state = object.__getstate__(self)
+        else:  # Python 3.10: mirror the default slot/dict state protocol.
+            import copyreg
+            slots = {name: getattr(self, name) for name in copyreg._slotnames(type(self))
+                     if hasattr(self, name)}
+            state = (self.__dict__, slots) if slots else self.__dict__
+        if isinstance(state, tuple):
+            attrs, slots = state
+        else:
+            attrs, slots = state, None
+        attrs = dict(attrs or {})
+        hot = attrs.pop('_hot', None)
+        if hot is not None:
+            attrs.update(_iter_idx=hot.count, _next_measure_idx=hot.deadline,
+                         finished=hot.finished)
+        return (attrs, slots) if slots is not None else attrs
+
+    def __setstate__(self, state: Any) -> None:
+        attrs, slots = state if isinstance(state, tuple) else (state, {})
+        attrs = dict(attrs or {})
+        self._hot = PythonState(attrs.pop('_iter_idx', 0),
+                                attrs.pop('_next_measure_idx', 0),
+                                attrs.pop('finished', False))
+        self.__dict__.update(attrs)
+        self._hot_fast = type(self).__dict__.get('_kernel_compatible', False)
+        for name, value in (slots or {}).items():
+            setattr(self, name, value)
 
     def __init__(self, iterable: Iterable[_T] | AsyncIterable[_T] | None = None, desc: str | None = None,
                  total: int | None = None, freq: int = 1, initial: int = 0,
@@ -715,6 +776,8 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
         self.rel_adjust_limit = rel_adjust_limit
         self.extra = ''
         self._extra_fn: Callable[[], Any] | None = None
+        self._hot = PythonState()
+        self._hot_fast = type(self).__dict__.get('_kernel_compatible', False)
         self.started = False
         self.finished = False
         self._status: ProgressStatus = 'created'
@@ -1068,13 +1131,41 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             else:
                 probe = (self._auto_probe if self.adjust and self.homogeneous == 'auto'
                          else self._frequency_probe)
-                for item in gen:
-                    self._iter_idx += 1
-                    yield item
-                    if self.finished:
-                        return
-                    if self._iter_idx >= self._next_measure_idx:
-                        probe()
+                if self._hot_fast:
+                    native = native_kernel(self.total, self._iter_idx)
+                    if native is not None:
+                        hot = self._hot
+                        self._hot = native.State(hot.count, hot.deadline, hot.finished)
+                        try:
+                            yield from native.Kernel(self._hot, gen, probe)
+                            if self.finished:
+                                return
+                        finally:
+                            # Native state is only needed during iteration.
+                            # Restore the portable representation even on errors.
+                            current = self._hot
+                            hot.count = current.count
+                            hot.deadline = current.deadline
+                            hot.finished = current.finished
+                            self._hot = hot
+                    else:
+                        hot = self._hot
+                        for item in gen:
+                            hot.count += 1
+                            yield item
+                            if hot.finished:
+                                return
+                            if hot.count >= hot.deadline:
+                                probe()
+                else:
+                    # Respect overridden descriptors and attribute hooks.
+                    for item in gen:
+                        self._iter_idx += 1
+                        yield item
+                        if self.finished:
+                            return
+                        if self._iter_idx >= self._next_measure_idx:
+                            probe()
         except BaseException as error:
             self._finish_after_exception(error)
             raise
@@ -1136,7 +1227,8 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
         normally do only a clock read and a few scalar operations.
         """
         dt = now - self._last_probe_time
-        count = self._iter_idx - self._last_probe_idx
+        idx = self._iter_idx
+        count = idx - self._last_probe_idx
         target = self.time_thresh * 0.25
         cap = self.max_probe_items
         gap = min(self.freq, cap)
@@ -1150,9 +1242,9 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             elif gap < cap and dt < target * 0.5:
                 gap = min(cap, gap * 2)
         self.freq = gap
-        self._last_probe_idx = self._iter_idx
+        self._last_probe_idx = idx
         self._last_probe_time = now
-        self._next_measure_idx = self._iter_idx + gap
+        self._next_measure_idx = idx + gap
 
     def _auto_probe(self) -> None:
         """Check time often; update rate statistics only at a useful cadence."""
@@ -1169,8 +1261,15 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             # Common steady fast-loop case: no frequency arithmetic or second
             # method call. Keep the observation anchor for detecting slowdowns.
             self._last_probe_time = now
-            self._last_probe_idx = self._iter_idx
-            self._next_measure_idx = self._iter_idx + self.freq
+            if self._hot_fast:
+                hot = self._hot
+                idx = hot.count
+                self._last_probe_idx = idx
+                hot.deadline = idx + self.freq
+            else:
+                idx = self._iter_idx
+                self._last_probe_idx = idx
+                self._next_measure_idx = idx + self.freq
         else:
             self._schedule_auto_probe(now)
 

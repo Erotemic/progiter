@@ -18,6 +18,12 @@ Install with ``pip install progiter``. ProgIter does not start a background
 thread; the optional Rich manager backend provides live presentation when
 requested or selected by the historical automatic backend policy.
 
+The core works without a compiler. Optional native acceleration is an
+experimental build-time opt-in, loaded only for eligible synchronous runs.
+Set ``PROGITER_DISABLE_NATIVE=1`` to force the portable Python implementation.
+There are no API changes or mandatory dependencies. See the development
+performance notes in ``docs/planning/progiter_3_native_integration.md``.
+
 Progress for logs and coding agents
 ----------------------------------
 

@@ -266,6 +266,8 @@ def _choose_auto_backend(auto_policy: str = 'auto', stream: Any = None, enabled:
 class ManagedProgIter(ProgIter[_T]):
     """A ProgIter with manager ownership and presentation options."""
 
+    _kernel_compatible = True
+
     def __init__(self, *args: Any, manager: Any = None,
                  transient: bool = False, spinner: bool = False,
                  unknown_total_policy: str = 'complete',
@@ -358,6 +360,8 @@ class RichProgIter(ManagedProgIter[_T]):
     Rich task counts, rates, elapsed time and status are display-only copies of
     engine snapshots. Rich's own speed estimator is not authoritative.
     """
+
+    _kernel_compatible = True
 
     _always_render_final = True
 
@@ -1235,6 +1239,8 @@ class _NullProgIterManager(BaseProgIterManager):
 
 class _NullProgIter(ManagedProgIter[_T]):
     """A shared engine with no output; disabled iteration is a pass-through."""
+
+    _kernel_compatible = True
 
     def __init__(self, *args: Any, enabled: bool = False, **kwargs: Any) -> None:
         # Silent measurement has no renderer regardless of environment.

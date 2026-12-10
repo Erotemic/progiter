@@ -6,6 +6,16 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased - ProgIter 3 development]
 
+### Performance (M9b, experimental integration)
+* Use a shared slotted Python hot state for built-in synchronous iterators.
+  Optional CPython integer-backed acceleration uses the same engine and
+  restores portable state on completion or interruption. No runtime dependency
+  or required compiler; native wheels require an explicit build opt-in.
+* Load the native module lazily, only for eligible work; use Python for cold
+  unknown-length or small tasks. `PROGITER_DISABLE_NATIVE=1` forces Python.
+  Add startup and warm-kernel benchmark tooling and integration parity tests.
+  See `docs/planning/progiter_3_native_integration.md`.
+
 ### Development tooling
 * Add a reproducible paired-trial performance matrix, optional developer-only
   CPython native iteration experiments, deterministic candidate parity tests,

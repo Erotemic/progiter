@@ -621,7 +621,7 @@ tracked. Avoid a long-lived parallel implementation of the entire library.
 | M7c: API consolidation | P0 | Canonical context-free usage, configured execution adapter, unified mode selector, ordered exceptions, compositional usability fixtures; see `progiter_3_api_consolidation.md`. |
 | M8: Presentation | P2 | Width-aware dependency-free terminal renderer, readable durations, IEC byte units, safe single-line fields, explicit terminal outcomes; see `progiter_3_terminal.md`. Notebook and background refresh remain optional future work. |
 | M9a: Performance investigation | P1 | Repeatable workload matrix, paired timings, pure-Python and developer-only native candidates, deterministic parity checks; see `progiter_3_performance.md`. |
-| M9b: Acceleration decision | P3 | Select production changes based on replicated performance and compatibility evidence; optional native wheels/fallback and semantic parity if justified. Not required for 3.0. |
+| M9b: Acceleration integration | P3 | Optional lazily loaded native kernel and slotted Python fallback; measure startup and first-use costs separately. Pilot integration in `progiter_3_native_integration.md`; wheel rollout gated on cross-platform evidence. Not required for 3.0. |
 | M10: Release | P0 gate | Migration guide, compatibility and benchmark reports, executable documentation, packaging verification, and release candidate. |
 
 M0-M4 establish the first compelling improvement for agents. The sequence is a
