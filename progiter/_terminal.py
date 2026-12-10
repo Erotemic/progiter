@@ -199,9 +199,10 @@ def format_terminal(prog: ProgIter, snap: _ProgressSnapshot, width: int) -> str:
     terminal = snap.status not in {'created', 'running'}
     status = snap.status if terminal else ''
     count = _count(prog, snap, unit)
-    known = snap.total is not None and snap.total > 0
-    percent = (f'{snap.completed * 100 // snap.total}%' if known and prog.show_percent
-               else '')
+    total = snap.total
+    known = total is not None and total > 0
+    percent = (f'{snap.completed * 100 // total}%'
+               if total is not None and total > 0 and prog.show_percent else '')
     core = ' '.join(filter(None, (percent, count, status)))
     if cell_width(core) > budget:
         # Drop percentage before dropping an exact count or outcome.
@@ -260,8 +261,8 @@ def format_terminal(prog: ProgIter, snap: _ProgressSnapshot, width: int) -> str:
             bar_width += min(20 - bar_width, remaining)
         elif remaining >= 8:
             bar_width = min(20, remaining - 3)
-    if bar_width:
-        filled = max(0, min(bar_width, int(snap.completed * bar_width // snap.total)))
+    if bar_width and total is not None and total > 0:
+        filled = max(0, min(bar_width, int(snap.completed * bar_width // total)))
         core = '[' + '#' * filled + '-' * (bar_width - filled) + '] ' + core
     prefix = clip(desc, desc_budget) + ': ' if desc_budget else ''
     return prefix + core + suffix

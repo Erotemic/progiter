@@ -46,7 +46,9 @@ def native_kernel(total, count):
         return None
     if _native is _UNTRIED:
         try:
-            import progiter._native as module
+            # The extension is optional; a pure wheel has no such module.
+            from importlib import import_module
+            module = import_module("progiter._native")
         except (ImportError, OSError) as exc:
             _native = None
             if not (isinstance(exc, ModuleNotFoundError) and exc.name == 'progiter._native'):

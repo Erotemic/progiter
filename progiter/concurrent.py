@@ -5,7 +5,7 @@ Configure execution and progress once, then use map(function, *iterables).
 from __future__ import annotations
 
 from concurrent.futures import Executor
-from typing import Any, Callable, Generator, Iterable, TypeVar
+from typing import Any, Callable, Generator, Iterable, Sized, TypeVar, cast
 
 from progiter._executor import _map_arguments, validate_execution
 from progiter._log import requested_mode
@@ -75,7 +75,8 @@ class ProgressMapper:
             # Only infer when every source has a length. Hints may be guesses;
             # don't introspect map/zip internals or consume an input to count it.
             try:
-                options['total'] = min(len(source) for source in iterables)  # type: ignore[arg-type]
+                # len() is the runtime check for the optional Sized protocol.
+                options['total'] = min(len(cast(Sized, source)) for source in iterables)
             except (TypeError, OverflowError):
                 options['total'] = None
         manager = self.manager

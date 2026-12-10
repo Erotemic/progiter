@@ -83,7 +83,8 @@ def test_context_keyboard_interrupt():
     assert '[cancelled]' in p.stream.getvalue()
 
 
-def test_context_cleanup_error_does_not_mask_application_error():
+@pytest.mark.parametrize('has_note_method', [True, False])
+def test_context_cleanup_error_does_not_mask_application_error(has_note_method):
     class BrokenStream(StringIO):
         broken = False
 
@@ -93,11 +94,15 @@ def test_context_cleanup_error_does_not_mask_application_error():
             return super().write(text)
 
     p = make(total=3, stream=BrokenStream())
-    with pytest.raises(ValueError, match='application'):
+    error = ValueError('application')
+    if not has_note_method:
+        error.add_note = None
+    with pytest.raises(ValueError, match='application') as caught:
         with p:
             p.update()
             p.stream.broken = True
-            raise ValueError('application')
+            raise error
+    assert caught.value is error
     assert p.finished and p.status == 'failed'
 
 

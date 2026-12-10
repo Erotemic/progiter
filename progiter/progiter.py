@@ -469,11 +469,13 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
     def __getstate__(self) -> Any:
         # Keep the historical serialized field names and never serialize a
         # native object. Shallow copying a task must not share its hot state.
-        if hasattr(object, '__getstate__'):
-            state = object.__getstate__(self)
+        getstate = getattr(object, '__getstate__', None)
+        if callable(getstate):
+            state = getstate(self)
         else:  # Python 3.10: mirror the default slot/dict state protocol.
             import copyreg
-            slots = {name: getattr(self, name) for name in copyreg._slotnames(type(self))
+            slotnames = getattr(copyreg, '_slotnames')
+            slots = {name: getattr(self, name) for name in slotnames(type(self))
                      if hasattr(self, name)}
             state = (self.__dict__, slots) if slots else self.__dict__
         if isinstance(state, tuple):
@@ -1068,8 +1070,9 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             self._finish(status)
         except BaseException as cleanup_error:
             # Cleanup must not replace the original application exception.
-            if hasattr(error, 'add_note'):
-                error.add_note('ProgIter cleanup failed: {!r}'.format(cleanup_error))
+            add_note = getattr(error, 'add_note', None)
+            if callable(add_note):
+                add_note('ProgIter cleanup failed: {!r}'.format(cleanup_error))
 
     # A live adapter needs a terminal snapshot even when the legacy text
     # would be identical to the previous line.

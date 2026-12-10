@@ -127,8 +127,9 @@ class ProgressUpdates:
         except BaseException as cleanup_error:
             if exc_value is None:
                 raise
-            if hasattr(exc_value, 'add_note'):
-                exc_value.add_note(f'ProgressUpdates cleanup failed: {cleanup_error!r}')
+            add_note = getattr(exc_value, 'add_note', None)
+            if callable(add_note):
+                add_note(f'ProgressUpdates cleanup failed: {cleanup_error!r}')
 
 
 class ProgressStream(Generic[_S]):

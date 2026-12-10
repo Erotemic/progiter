@@ -79,6 +79,7 @@ from progiter._log import (clean_text, encode_record, globally_disabled,
                           requested_mode, resolve_mode, write_record)
 
 _M = TypeVar('_M', bound='BaseProgIterManager')
+_PM = TypeVar('_PM', bound='ProgressManager')
 _R = TypeVar('_R')
 _MP = TypeVar('_MP', bound='ManagedProgIter[Any]')
 
@@ -417,6 +418,8 @@ class RichProgIter(ManagedProgIter[_T]):
         # presentation row on a known-to-unknown transition using public APIs.
         if self.task_id is not None and (self._rich_display is not display or
                                           (total is None and self._rich_total is not None)):
+            # A task ID is valid only with its owning Rich display.
+            assert self._rich_display is not None
             self._rich_display.remove_task(self.task_id)
             self.task_id = None
         fields = {'progiter_snapshot': snapshot, 'progiter_chunksize': self.chunksize,
@@ -448,6 +451,7 @@ class RichProgIter(ManagedProgIter[_T]):
 
     def _remove_row(self) -> None:
         if self.task_id is not None:
+            assert self._rich_display is not None
             self._rich_display.remove_task(self.task_id)
             self.task_id = None
         self._removed = True
@@ -540,8 +544,9 @@ class BaseProgIterManager:
         except BaseException as cleanup_error:
             if exc_val is None:
                 raise
-            if hasattr(exc_val, 'add_note'):
-                exc_val.add_note(f'ProgressManager cleanup failed: {cleanup_error!r}')
+            add_note = getattr(exc_val, 'add_note', None)
+            if callable(add_note):
+                add_note(f'ProgressManager cleanup failed: {cleanup_error!r}')
         return False
 
 
@@ -1163,7 +1168,7 @@ class ProgressManager(BaseProgIterManager):
     def update_info(self, text: Any) -> None:
         return self.backend.update_info(text)
 
-    def start(self: _M) -> _M:
+    def start(self: _PM) -> _PM:
         self.backend.start()
         return self
 

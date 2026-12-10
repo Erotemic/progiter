@@ -32,7 +32,7 @@ Rust ``no_std`` accelerator is available as a Linux qualification build with
 No native wheel publication is enabled by this development step.
 
 Progress for logs and coding agents
-----------------------------------
+-----------------------------------
 
 .. code:: python
 
