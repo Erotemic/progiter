@@ -6,6 +6,12 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased - ProgIter 3 development]
 
+### Development tooling
+* Add a reproducible paired-trial performance matrix, optional developer-only
+  CPython native iteration experiments, deterministic candidate parity tests,
+  and reference measurements. No installed runtime changes. See
+  `docs/planning/progiter_3_performance.md`.
+
 ### Added
 * A dependency-free width-aware renderer for explicit `mode='terminal'` and
   interactive `mode='auto'`: compact ASCII progress bars, IEC byte counts and
