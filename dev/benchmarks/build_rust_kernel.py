@@ -1,0 +1,120 @@
+"""Build an experimental Rust accelerator in a NEW isolated source directory.
+
+Requires Cargo/Rust and the ability to fetch the pinned PyO3 dependency on
+first build. Never modifies the running checkout or its native binary.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import sysconfig
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def make_checkout(source, dest):
+    """Copy only source and test inputs, not build outputs or local secrets."""
+    dest.mkdir(parents=True, exist_ok=False)
+    ignore = shutil.ignore_patterns('__pycache__', '*.pyc', '*.so', '*.pyd', '*.dll',
+                                    '*.dylib', 'target', '*.egg-info', '.pytest_cache')
+    for name in ('progiter', 'tests', 'dev/benchmarks', 'dev/devcheck', 'requirements'):
+        if (source / name).is_dir():
+            shutil.copytree(source / name, dest / name, ignore=ignore)
+    for name in ('setup.py', 'pyproject.toml', 'pytest.ini', 'MANIFEST.in', 'README.rst',
+                 'LICENSE', 'GIT_WELL_ARCHIVE_INFO.txt'):
+        if (source / name).is_file():
+            shutil.copy2(source / name, dest / name)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output-dir', type=Path, required=True, help='new isolated checkout')
+    parser.add_argument('--source', type=Path, default=ROOT)
+    parser.add_argument('--implementation', choices=['rust', 'c'], default='rust')
+    parser.add_argument('--offline', action='store_true', help='Cargo offline mode')
+    parser.add_argument('--lockfile', type=Path, help='reuse Cargo.lock from an earlier Rust build')
+    args = parser.parse_args()
+    if sys.implementation.name != 'cpython' or sysconfig.get_config_var('Py_GIL_DISABLED'):
+        parser.error('native comparison requires conventional CPython')
+    if args.implementation == 'rust' and not shutil.which('cargo'):
+        parser.error('Cargo is required for the Rust experiment')
+    out = args.output_dir.resolve()
+    source = args.source.resolve()
+    if out.exists():
+        parser.error('output directory must not already exist')
+    # Recursive copying would be possible if output lives under one of the
+    # copied directories. Keep all experiments outside the source checkout.
+    if out.is_relative_to(source):
+        parser.error('output directory must be outside the source checkout')
+    if args.lockfile is not None and not args.lockfile.is_file():
+        parser.error('lockfile must exist')
+    make_checkout(source, out)
+    suffix = sysconfig.get_config_var('EXT_SUFFIX')
+    target = out / 'progiter' / ('_native' + suffix)
+    env = {k: v for k, v in os.environ.items() if not k.startswith('PROGITER_')}
+    manifest = {'python': sys.version, 'executable': sys.executable,
+                'implementation': args.implementation, 'binary': target.name,
+                'source_checkout': str(source)}
+    if args.implementation == 'rust':
+        crate = out / 'dev/benchmarks/rust_kernel'
+        target_dir = out / 'cargo-target'
+        env['PYO3_PYTHON'] = sys.executable
+        # Avoid silently inheriting a cross-compilation/ABI configuration.
+        for key in ('PYO3_CONFIG_FILE', 'PYO3_CROSS', 'PYO3_CROSS_LIB_DIR',
+                    'PYO3_CROSS_PYTHON_VERSION', 'PYO3_NO_PYTHON', 'CARGO_BUILD_TARGET'):
+            env.pop(key, None)
+        cmd = ['cargo', 'build', '--release', '--target-dir', str(target_dir)]
+        if args.offline:
+            cmd.append('--offline')
+        if args.lockfile:
+            shutil.copy2(args.lockfile, crate / 'Cargo.lock')
+            cmd.append('--locked')
+        subprocess.run(cmd, cwd=crate, env=env, check=True)
+        filename = ('_native.dll' if sys.platform == 'win32' else
+                    'lib_native.dylib' if sys.platform == 'darwin' else 'lib_native.so')
+        shutil.copy2(target_dir / 'release' / filename, target)
+        manifest.update(cargo=subprocess.check_output(['cargo', '--version'], text=True).strip(),
+                        rustc=subprocess.check_output(['rustc', '-Vv'], text=True).strip(),
+                        cargo_lock_sha256=sha(crate / 'Cargo.lock'),
+                        cargo_toml_sha256=sha(crate / 'Cargo.toml'),
+                        rust_source_sha256=sha(crate / 'src/lib.rs'),
+                        build_rs_sha256=sha(crate / 'build.rs'),
+                        rustflags=env.get('RUSTFLAGS'))
+    else:
+        env['PROGITER_BUILD_NATIVE'] = '1'
+        subprocess.run([sys.executable, 'setup.py', 'build_ext', '--inplace', '--force'],
+                       cwd=out, env=env, check=True)
+        manifest.update(c_source_sha256=sha(out / 'progiter/_native_src/kernel.c'),
+                        cc=env.get('CC'), cflags=env.get('CFLAGS'), ldflags=env.get('LDFLAGS'))
+    manifest['binary_sha256'] = sha(target)
+    # Verify identity and actual automatic selection, not just importability.
+    expected = 'rust-pyo3' if args.implementation == 'rust' else 'c'
+    subprocess.run([sys.executable, '-I', '-c', '''
+import sys
+sys.path.insert(0, sys.argv[1])
+import progiter
+assert 'progiter._native' not in sys.modules
+p = progiter.ProgIter(range(20000), mode='silent')
+it = iter(p)
+assert next(it) == 0
+assert type(p._hot).__module__ == 'progiter._native'
+from progiter import _native
+assert _native.KERNEL_ABI == 1 and _native.IMPLEMENTATION == sys.argv[2]
+assert sum(it) == sum(range(1, 20000)) and p.n == 20000
+''', str(out), expected], env=env, cwd=out, check=True)
+    (out / 'native-build.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    print(f'Built {expected} in {out}; run the parity suite before benchmarking.')
+
+
+if __name__ == '__main__':
+    main()

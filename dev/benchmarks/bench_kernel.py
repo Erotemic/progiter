@@ -41,7 +41,8 @@ if case == 'extension':
         available = True
     t3 = time.perf_counter_ns()
     print(repr(dict(import_ns=t1-t0, extension_import_ns=t3-t2 if available else None,
-                    loaded_on_import=loaded_on_import, available=available)))
+                    loaded_on_import=loaded_on_import, available=available,
+                    implementation=getattr(sys.modules.get('progiter._native'), 'IMPLEMENTATION', None))))
 else:
     count = int(sys.argv[3])
     source = (i for i in range(count)) if case == 'unknown' else range(count)
@@ -63,7 +64,8 @@ else:
     print(repr(dict(import_ns=t1-t0, construct_ns=t3-t2, first_next_ns=t4-t3,
                     remaining_ns=t6-t5, run_ns=t3-t2+t4-t3+t6-t5,
                     kernel=kernel, loaded_on_import=loaded_on_import,
-                    loaded_after_first=loaded_after_first)))
+                    loaded_after_first=loaded_after_first,
+                    implementation=getattr(sys.modules.get('progiter._native'), 'IMPLEMENTATION', None))))
 '''
 
 
@@ -74,8 +76,9 @@ def environment(disable=False):
     return env
 
 
-def cold_sample(checkout, case, count, disable):
-    result = subprocess.check_output([sys.executable, '-I', '-c', COLD,
+def cold_sample(checkout, case, count, disable, no_site=False):
+    flags = ['-I'] + (['-S'] if no_site else [])
+    result = subprocess.check_output([sys.executable, *flags, '-c', COLD,
                                       str(checkout), case, str(count), os.devnull],
                                      env=environment(disable), text=True, timeout=30)
     sample = ast.literal_eval(result)
@@ -84,17 +87,18 @@ def cold_sample(checkout, case, count, disable):
     return sample
 
 
-def cold_matrix(checkouts, sizes, repeat, seed):
+def cold_matrix(checkouts, sizes, repeat, seed, integrated=None, no_site=False):
     cases = []
     for label, checkout in checkouts.items():
-        policies = ['reference'] if label == 'baseline' else ['python', 'auto']
+        is_integrated = integrated[label] if integrated is not None else label != 'baseline'
+        policies = ['python', 'auto'] if is_integrated else ['reference']
         for policy in policies:
             for size in sizes:
                 cases.append((label, policy, 'known', size))
             cases.append((label, policy, 'unknown', 1))
             cases.append((label, policy, 'unknown', max(sizes)))
             cases.append((label, policy, 'disabled', max(sizes)))
-        if label != 'baseline':
+        if is_integrated:
             cases.append((label, 'auto', 'extension', 0))
     result = {'/'.join(map(str, case)): {'samples': []} for case in cases}
     rng = random.Random(seed)
@@ -102,7 +106,7 @@ def cold_matrix(checkouts, sizes, repeat, seed):
         order = cases.copy()
         rng.shuffle(order)
         for label, policy, kind, count in order:
-            sample = cold_sample(checkouts[label], kind, count, policy == 'python')
+            sample = cold_sample(checkouts[label], kind, count, policy == 'python', no_site)
             result[f'{label}/{policy}/{kind}/{count}']['samples'].append(sample)
     for entry in result.values():
         samples = entry['samples']
@@ -116,8 +120,13 @@ def native_identity(checkout):
     source = checkout / 'progiter/_native_src/kernel.c'
     binaries = sorted(p for p in (checkout / 'progiter').glob('_native*')
                       if p.suffix in {'.so', '.pyd'})
+    module = sys.modules.get('progiter._native')
+    build = checkout / 'native-build.json'
     return {'source_sha256': hashlib.sha256(source.read_bytes()).hexdigest() if source.is_file() else None,
-            'binaries': {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in binaries}}
+            'binaries': {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in binaries},
+            'implementation': getattr(module, 'IMPLEMENTATION', None),
+            'kernel_abi': getattr(module, 'KERNEL_ABI', None),
+            'build': json.loads(build.read_text()) if build.is_file() else None}
 
 
 def steady(checkout, items, repeat, warmup, seed, full):
@@ -151,13 +160,15 @@ def steady(checkout, items, repeat, warmup, seed, full):
                 result['matrix'][f'{source}/{body}'] = perf.run_matrix(
                     cases, perf.source_factory(source, items), perf.BODIES[body],
                     items, repeat, warmup, seed)
+    result['native_identity'] = native_identity(checkout)
     return result
 
 
 def show(report):
     print('Warm iteration: median paired overhead (ns/item)')
     for label, result in report['steady'].items():
-        print('\n' + label + ': ' + result['environment']['cpu_model'])
+        print('\n' + label + ': ' + result['environment']['cpu_model'] +
+              ' / ' + str(result.get('native_identity', {}).get('implementation') or 'reference or Python'))
         for workload, matrix in result['matrix'].items():
             print(workload)
             for name, row in matrix['summary'].items():
@@ -183,9 +194,11 @@ def main():
     p.add_argument('--repeat', type=perf.positive, default=9)
     p.add_argument('--warmup', type=perf.positive, default=2)
     p.add_argument('--cold-repeat', type=perf.positive, default=7)
+    p.add_argument('--cold-no-site', action='store_true', help='exclude site startup/preimports from cold workers')
     p.add_argument('--size', type=perf.positive, action='append', help='cold known length (repeatable)')
     p.add_argument('--seed', type=int, default=0)
     p.add_argument('--full', action='store_true')
+    p.add_argument('--require-native', action='store_true', help='fail if an integrated checkout does not actually select its native kernel')
     p.add_argument('--output', type=Path)
     p.add_argument('--show', type=Path, help='display an existing report')
     p.add_argument('--worker', action='store_true', help=argparse.SUPPRESS)
@@ -205,7 +218,7 @@ def main():
         if not (root / 'progiter/__init__.py').is_file():
             p.error(f'not a ProgIter checkout: {root}')
     report = {'schema_version': 1, 'items': a.items, 'repeat': a.repeat, 'warmup': a.warmup,
-              'cold_repeat': a.cold_repeat, 'seed': a.seed, 'steady': {},
+              'cold_repeat': a.cold_repeat, 'cold_no_site': a.cold_no_site, 'seed': a.seed, 'steady': {},
               'harness_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     for label, checkout in checkouts.items():
         command = [sys.executable, str(Path(__file__).resolve()), '--worker', '--checkout', str(checkout),
@@ -214,7 +227,16 @@ def main():
         if a.full:
             command.append('--full')
         report['steady'][label] = json.loads(subprocess.check_output(command, env=environment(), text=True))
-    report['cold'] = cold_matrix(checkouts, a.size or [1, 100, 4096, 16383, 16384, 100000], a.cold_repeat, a.seed)
+    integrated = {label: 'progiter.python.default' in result['selected']
+                  for label, result in report['steady'].items()}
+    if a.require_native:
+        if not integrated['current']:
+            p.error('current checkout has no integrated kernel')
+        for label, result in report['steady'].items():
+            if integrated[label] and result['selected'].get('progiter.auto.default') != 'progiter._native':
+                p.error(f'{label} did not select its native kernel; rebuild or check the ABI')
+    report['cold'] = cold_matrix(checkouts, a.size or [1, 100, 4096, 16383, 16384, 100000],
+                                 a.cold_repeat, a.seed, integrated, a.cold_no_site)
     if a.output:
         a.output.parent.mkdir(parents=True, exist_ok=True)
         a.output.write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')

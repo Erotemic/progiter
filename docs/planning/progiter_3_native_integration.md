@@ -114,8 +114,9 @@ replacing the module with a Rust implementation. Compare equivalent PyO3 or
 raw-FFI implementations under identical scheduling and workloads. Rust is
 preferred if steady overhead, cold load, wheel size, build reliability and
 correctness are comparable. No Rust toolchain or cached PyO3 sources were
-available for this pass, so no untested Rust implementation or unsupported
-performance claim is included. Avoid adopting Rust solely for language
+available for M9b, so that pass included no Rust implementation or unsupported
+performance claim. M9c adds a developer-only candidate; see
+`progiter_3_native_hardening.md` for its unverified status and comparison gate. Avoid adopting Rust solely for language
 preference if it adds meaningful overhead, dependencies, or unsafe complexity.
 
 ## Release gates

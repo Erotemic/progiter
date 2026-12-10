@@ -1,0 +1,65 @@
+# Experimental native validation. This workflow does not publish anything.
+# Kept separate from the generated pure-Python release workflow.
+name: Native kernel validation
+on:
+  workflow_dispatch:
+    inputs:
+      rust_probe:
+        description: Also attempt the experimental Rust/PyO3 comparison build
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  c-kernel:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ['3.10', '3.13', '3.14']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: actions/setup-python@v6.2.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Test and build dependencies
+        run: python -m pip install "setuptools>=77" wheel build rich -r requirements/tests.txt
+      - name: Build C extension and run parity tests
+        env:
+          PROGITER_BUILD_NATIVE: '1'
+          PYTHONMALLOC: debug
+        run: |
+          python setup.py build_ext --inplace --force
+          python -m pytest -q -rs tests/test_kernel.py tests/test_native_hardening.py
+      - name: Run full suite
+        run: python -m pytest -q progiter tests
+      - name: Build native wheel
+        env:
+          PROGITER_BUILD_NATIVE: '1'
+        run: python -m build --wheel --no-isolation --outdir wheelhouse/native
+      - name: Verify native wheel and build pure wheel in the same checkout
+        shell: bash
+        env:
+          PROGITER_BUILD_NATIVE: '0'
+        run: |
+          python dev/benchmarks/check_wheel.py wheelhouse/native/*.whl --native
+          python -m build --wheel --no-isolation --outdir wheelhouse/pure
+          python dev/benchmarks/check_wheel.py wheelhouse/pure/*.whl
+  rust-probe:
+    if: ${{ inputs.rust_probe }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: actions/setup-python@v6.2.0
+        with:
+          python-version: '3.13'
+      - name: Test dependencies
+        run: python -m pip install "setuptools>=77" rich -r requirements/tests.txt
+      - name: Build experimental Rust extension in a separate directory
+        shell: bash
+        run: |
+          rustc -Vv
+          python dev/benchmarks/build_rust_kernel.py --output-dir "$RUNNER_TEMP/progiter-rust"
+          cd "$RUNNER_TEMP/progiter-rust"
+          python -m pytest -q -rs tests/test_kernel.py tests/test_native_hardening.py

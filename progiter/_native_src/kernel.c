@@ -291,12 +291,22 @@ static int module_exec(PyObject *module) {
     if (!m->state_type) return -1;
     m->kernel_type = (PyTypeObject *)PyType_FromModuleAndSpec(module, &kernel_spec, NULL);
     if (!m->kernel_type) return -1;
+    if (PyModule_AddIntConstant(module, "KERNEL_ABI", 1) < 0 ||
+        PyModule_AddStringConstant(module, "IMPLEMENTATION", "c") < 0) return -1;
     if (PyModule_AddObjectRef(module, "State", (PyObject *)m->state_type) < 0 ||
         PyModule_AddObjectRef(module, "Kernel", (PyObject *)m->kernel_type) < 0) return -1;
     return 0;
 }
 static PyModuleDef_Slot module_slots[] = {
-    {Py_mod_exec, module_exec}, {0, NULL}
+    {Py_mod_exec, module_exec},
+#if PY_VERSION_HEX >= 0x030C0000
+    /* Do not advertise isolated subinterpreter support until tested. */
+    {Py_mod_multiple_interpreters, Py_MOD_MULTIPLE_INTERPRETERS_NOT_SUPPORTED},
+#endif
+#if PY_VERSION_HEX >= 0x030D0000
+    {Py_mod_gil, Py_MOD_GIL_USED},
+#endif
+    {0, NULL}
 };
 static struct PyModuleDef module = {
     PyModuleDef_HEAD_INIT, "_native", "Optional ProgIter iteration kernel",

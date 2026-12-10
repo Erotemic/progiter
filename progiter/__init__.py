@@ -21,12 +21,33 @@ mkinit ~/code/progiter/progiter/__init__.py -w
 """
 
 __version__ = '2.1.0'
-from progiter import manager
 from progiter import progiter
 
-from progiter.manager import (ProgressManager,)
 from progiter.progiter import (ProgIter,)
 from progiter._events import ProgressSnapshot, ProgressEvent, ProgressStatus
 from progiter._manual import ProgressUpdates, ProgressStream
 
 __all__ = ['ProgIter', 'ProgressManager', 'ProgressSnapshot', 'ProgressEvent', 'ProgressStatus', 'ProgressUpdates', 'ProgressStream', 'manager', 'progiter']
+
+
+# The common single-loop path should not import the manager or the executor
+# stack. Keep the public names discoverable and preserve their identity.
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from progiter import manager as manager
+    from progiter.manager import ProgressManager as ProgressManager
+
+
+def __getattr__(name: str):
+    if name in {'manager', 'ProgressManager'}:
+        from importlib import import_module
+        module = import_module('.manager', __name__)
+        globals()['manager'] = module
+        globals()['ProgressManager'] = module.ProgressManager
+        return globals()[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))

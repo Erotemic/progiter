@@ -6,6 +6,16 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased - ProgIter 3 development]
 
+### Performance and native hardening (M9c)
+* Import the manager lazily while preserving public names, typing and identity.
+  Standalone iteration no longer imports the manager or concurrent.futures.
+* Check the private native ABI at first eligible use. Stale or incompatible
+  native modules warn and fall back to Python; rebuild M9b binaries.
+* Add native reference/GC stress tests, wheel tag checks, an opt-in native CI
+  matrix and a separately built experimental Rust/PyO3 kernel. Rust is not
+  yet validated or selected for distribution. Add import and native comparison
+  tools. See `docs/planning/progiter_3_native_hardening.md`.
+
 ### Performance (M9b, experimental integration)
 * Use a shared slotted Python hot state for built-in synchronous iterators.
   Optional CPython integer-backed acceleration uses the same engine and
