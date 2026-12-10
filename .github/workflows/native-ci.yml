@@ -38,6 +38,11 @@ jobs:
         run: |
           python -m build --wheel --no-isolation --outdir wheelhouse/pure
           python dev/benchmarks/check_wheel.py wheelhouse/pure/*.whl
+      - name: Verify dirty build and native/pure switching
+        shell: bash
+        env:
+          PROGITER_TEST_WHEEL_BUILD: '1'
+        run: python -m pytest -q -o addopts='' tests/test_abi3.py -k dirty_wheel_builds
       - name: Upload a single stable-ABI wheel per platform
         uses: actions/upload-artifact@v4
         with:

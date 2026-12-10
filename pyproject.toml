@@ -33,6 +33,9 @@ urls.Homepage = "https://github.com/Erotemic/progiter"
 
 [tool.setuptools]
 include-package-data = true
+# The optional extension is supplied by build_ext, never as source package
+# data (including stale egg-info manifests from an in-place build).
+exclude-package-data.progiter = ["_native*.so", "_native*.pyd"]
 dynamic.dependencies.file = [
   "requirements/runtime.txt",
 ]

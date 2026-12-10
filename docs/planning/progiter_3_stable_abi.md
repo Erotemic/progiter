@@ -168,3 +168,25 @@ python dev/benchmarks/bench_kernel.py --checkout "$out/m9d-rust" --baseline "$ou
 
 Upload just the JSON reports, not Cargo target directories. Keep the existing
 M9c full-API measurements as historical references, not release candidates.
+
+## Dirty-checkout packaging regression
+
+Toothbrush exposed a wheel with both `_native.abi3.so` and the obsolete
+`_native.cpython-313-x86_64-linux-gnu.so` from the reused setuptools build
+library. An in-place cleanup alone does not clean the build tree. Exclude
+local binary artifacts from package data and sdists, clear private kernel
+artifacts from the selected build library and wheel staging directory, and
+validate the binary contents before the wheel is archived. Preserve local
+in-place binaries on ordinary wheel builds. The wheel checker remains a
+separate independent gate.
+
+Run the opt-in packaging regression (requires setuptools and a compiler):
+
+```bash
+PROGITER_TEST_WHEEL_BUILD=1 python -m pytest -q -o addopts='' tests/test_abi3.py
+```
+
+The tests contaminate an isolated checkout with stale source, egg-info,
+build-library and wheel-staging artifacts, then build native and pure wheels
+repeatedly in the same directories, check their contents, smoke-test the
+native wheel, and verify the source distribution excludes binaries.

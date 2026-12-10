@@ -7,6 +7,9 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ## [Unreleased - ProgIter 3 development]
 
 ### Stable ABI native policy (M9d)
+* Prevent stale in-place and staged extension binaries from leaking into
+  native or pure-Python wheels and source distributions; validate staged
+  wheel contents before archiving.
 * Target CPython 3.10's Limited API for the C accelerator and developer C
   probe, and enable PyO3's abi3-py310 feature for the experimental Rust kernel.
   Native wheels must carry cp310-abi3 tags; pure wheels remain py3-none-any.

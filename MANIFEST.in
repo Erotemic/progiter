@@ -4,3 +4,7 @@ include progiter/py.typed
 
 include progiter/_native_src/kernel.c
 include setup.py
+
+# Local extension builds are not source distribution inputs.
+exclude progiter/_native*.so
+exclude progiter/_native*.pyd
