@@ -32,7 +32,7 @@ unsafe fn replace_ref(slot: *mut Obj, value: Obj) {
 struct Owned(Obj);
 impl Owned {
     #[inline]
-    fn into_ptr(mut self) -> Obj { replace(&mut self.0, null_mut()) }
+    fn into_ptr(mut self) -> Obj { std::mem::replace(&mut self.0, null_mut()) }
 }
 impl Drop for Owned {
     #[inline]
