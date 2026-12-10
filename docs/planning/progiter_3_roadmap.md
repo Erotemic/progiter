@@ -563,6 +563,14 @@ benefit. Preserve generator semantics, exceptions, partial consumption, and
 observable state. The ordinary package must remain installable without a
 compiler, and the pure Python fallback must receive the same behavioral tests.
 
+The native target is cp310-abi3, with lazy loading and no additional mandatory
+runtime dependencies. Prefer Rust for the maintained binary implementation,
+subject to correctness, footprint, first-use cost and performance qualification;
+retain C as a developer reference. M10b measures stripped C against the same
+Rust FFI algorithm with lean dependencies and compiler profiles. See
+[the footprint experiment](progiter_3_rust_footprint.md). Do not publish or
+switch production implementations before the qualification gates are met.
+
 ### 8.2 Direct LLM usability evaluation
 
 Do not equate model-friendly design with marketing or the presence of an

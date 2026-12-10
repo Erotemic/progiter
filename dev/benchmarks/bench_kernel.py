@@ -260,6 +260,8 @@ def main():
     p.add_argument('--cold-no-site', action='store_true', help='exclude site startup/preimports from cold workers')
     p.add_argument('--size', type=perf.positive, action='append', help='cold known length (repeatable)')
     p.add_argument('--seed', type=int, default=0)
+    p.add_argument('--shuffle-checkouts', action='store_true',
+                   help='randomize steady worker checkout order using --seed')
     p.add_argument('--full', action='store_true')
     p.add_argument('--require-native', action='store_true', help='fail if an integrated checkout does not actually select its native kernel')
     p.add_argument('--require-abi3', action='store_true', help='require both checkouts to select cp310-abi3 kernels')
@@ -311,7 +313,12 @@ def main():
     report = {'schema_version': 1, 'preflight': checks, 'items': a.items, 'repeat': a.repeat, 'warmup': a.warmup,
               'cold_repeat': a.cold_repeat, 'cold_no_site': a.cold_no_site, 'seed': a.seed, 'steady': {},
               'harness_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
-    for label, checkout in checkouts.items():
+    steady_order = list(checkouts)
+    if a.shuffle_checkouts:
+        random.Random(a.seed).shuffle(steady_order)
+    report['steady_order'] = steady_order
+    for label in steady_order:
+        checkout = checkouts[label]
         command = [sys.executable, str(Path(__file__).resolve()), '--worker', '--checkout', str(checkout),
                    '--items', str(a.items), '--repeat', str(a.repeat), '--warmup', str(a.warmup),
                    '--seed', str(a.seed)]

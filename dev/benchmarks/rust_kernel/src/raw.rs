@@ -7,10 +7,15 @@
 //! Python-owned state survive a Python call (which may run user code or
 //! release the GIL). Stored non-null object pointers own one reference.
 //! Never use on free-threaded CPython. No version-specific type internals.
+// The historical build re-exported FFI via the high-level PyO3 crate.
+// The lean build uses exactly the same pinned declarations directly.
+#[cfg(feature = "pyo3-wrapper")]
 use pyo3::ffi as f;
-use std::ffi::{c_char, c_int, c_void};
-use std::mem::{size_of, transmute};
-use std::ptr::{addr_of_mut, null, null_mut, replace};
+#[cfg(not(feature = "pyo3-wrapper"))]
+use pyo3_ffi as f;
+use core::ffi::{c_char, c_int, c_void};
+use core::mem::{size_of, transmute};
+use core::ptr::{addr_of_mut, null, null_mut, replace};
 
 type Obj = *mut f::PyObject;
 
@@ -30,10 +35,6 @@ unsafe fn replace_ref(slot: *mut Obj, value: Obj) {
 // Local owned references. Null denotes a failed C API call, or no reference.
 // Release these while still under the GIL. The hot integer path creates none.
 struct Owned(Obj);
-impl Owned {
-    #[inline]
-    fn into_ptr(mut self) -> Obj { std::mem::replace(&mut self.0, null_mut()) }
-}
 impl Drop for Owned {
     #[inline]
     fn drop(&mut self) {

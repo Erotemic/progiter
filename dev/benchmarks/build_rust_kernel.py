@@ -14,8 +14,22 @@ import shutil
 import subprocess
 import sys
 import sysconfig
+import time
+
+from native_footprint import describe
 
 ROOT = Path(__file__).resolve().parents[2]
+PROFILES = ('release', 'stripped', 'fat', 'compact', 'compact-s', 'compact-z')
+
+
+def rust_features(implementation, with_pyo3=False):
+    if implementation == 'rust':
+        return [], ['pyo3-wrapper']
+    if implementation == 'rust-ffi':
+        if with_pyo3:
+            return ['--features', 'raw-kernel'], ['pyo3-wrapper', 'raw-kernel']
+        return ['--no-default-features', '--features', 'raw-kernel'], ['raw-kernel']
+    raise ValueError(f'not a Rust implementation: {implementation}')
 
 
 def sha(path):
@@ -41,12 +55,27 @@ def main():
     parser.add_argument('--output-dir', type=Path, required=True, help='new isolated checkout')
     parser.add_argument('--source', type=Path, default=ROOT)
     parser.add_argument('--implementation', choices=['rust', 'rust-ffi', 'c'], default='rust')
+    parser.add_argument('--profile', choices=PROFILES, default='release',
+                        help='Cargo build profile (Rust only)')
+    parser.add_argument('--with-pyo3', action='store_true',
+                        help='retain high-level PyO3 in the raw kernel as the historical control')
+    parser.add_argument('--strip-c', action='store_true',
+                        help='strip nonessential symbols from the isolated C binary (Linux only)')
     parser.add_argument('--audit', action='store_true', help='run strict abi3audit on the binary')
     parser.add_argument('--offline', action='store_true', help='Cargo offline mode')
     parser.add_argument('--lockfile', type=Path, help='reuse Cargo.lock from an earlier Rust build')
     args = parser.parse_args()
     if sys.implementation.name != 'cpython' or sysconfig.get_config_var('Py_GIL_DISABLED'):
         parser.error('native comparison requires conventional CPython')
+    if args.with_pyo3 and args.implementation != 'rust-ffi':
+        parser.error('--with-pyo3 requires --implementation rust-ffi')
+    if args.implementation == 'c' and args.profile != 'release':
+        parser.error('--profile applies only to Rust builds')
+    if args.strip_c and (args.implementation != 'c' or not sys.platform.startswith('linux')
+                         or not shutil.which('strip')):
+        parser.error('--strip-c requires C, Linux, and the strip utility')
+    if args.implementation == 'rust' and args.profile.startswith('compact'):
+        parser.error('panic-abort compact profiles are for the raw FFI candidate only')
     if args.implementation.startswith('rust') and not shutil.which('cargo'):
         parser.error('Cargo is required for the Rust experiment')
     out = args.output_dir.resolve()
@@ -67,6 +96,7 @@ def main():
     manifest = {'python': sys.version, 'executable': sys.executable,
                 'implementation': args.implementation, 'binary': target.name,
                 'source_checkout': str(source), 'python_abi': 'cp310-abi3'}
+    start = time.perf_counter()
     if args.implementation.startswith('rust'):
         crate = out / 'dev/benchmarks/rust_kernel'
         target_dir = out / 'cargo-target'
@@ -75,9 +105,8 @@ def main():
         for key in ('PYO3_CONFIG_FILE', 'PYO3_CROSS', 'PYO3_CROSS_LIB_DIR',
                     'PYO3_CROSS_PYTHON_VERSION', 'PYO3_NO_PYTHON', 'CARGO_BUILD_TARGET'):
             env.pop(key, None)
-        cmd = ['cargo', 'build', '--release', '--target-dir', str(target_dir)]
-        if args.implementation == 'rust-ffi':
-            cmd.extend(['--features', 'raw-kernel'])
+        feature_args, features = rust_features(args.implementation, args.with_pyo3)
+        cmd = ['cargo', 'build', '--profile', args.profile, '--target-dir', str(target_dir), *feature_args]
         if args.offline:
             cmd.append('--offline')
         if args.lockfile:
@@ -87,8 +116,21 @@ def main():
         subprocess.run(cmd, cwd=crate, env=env, check=True)
         filename = ('_native.dll' if sys.platform == 'win32' else
                     'lib_native.dylib' if sys.platform == 'darwin' else 'lib_native.so')
-        shutil.copy2(target_dir / 'release' / filename, target)
-        manifest.update(cargo_features=['raw-kernel'] if args.implementation == 'rust-ffi' else [],
+        shutil.copy2(target_dir / args.profile / filename, target)
+        tree_cmd = ['cargo', 'tree', '--edges', 'normal', '--prefix', 'none', '--format', '{p}',
+                    '--locked', *feature_args]
+        if args.offline:
+            tree_cmd.append('--offline')
+        tree = subprocess.check_output(tree_cmd, cwd=crate, env=env, text=True).splitlines()
+        if args.implementation == 'rust-ffi' and not args.with_pyo3:
+            if any(line.startswith('pyo3 v') for line in tree):
+                raise RuntimeError('lean raw kernel unexpectedly depends on high-level PyO3')
+        manifest.update(cargo_features=features, cargo_profile=args.profile,
+                        cargo_dependency_tree=tree,
+                        cargo_command=cmd,
+                        cargo_profile_environment={k: v for k, v in env.items()
+                                                   if k.startswith('CARGO_PROFILE_')},
+                        cargo_encoded_rustflags=env.get('CARGO_ENCODED_RUSTFLAGS'),
                         cargo=subprocess.check_output(['cargo', '--version'], text=True).strip(),
                         rustc=subprocess.check_output(['rustc', '-Vv'], text=True).strip(),
                         cargo_lock_sha256=sha(crate / 'Cargo.lock'),
@@ -110,8 +152,14 @@ def main():
         manifest['binary'] = target.name
         manifest.update(c_source_sha256=sha(out / 'progiter/_native_src/kernel.c'),
                         cc=env.get('CC'), cflags=env.get('CFLAGS'), ldflags=env.get('LDFLAGS'))
-    manifest['binary_sha256'] = sha(target)
-    manifest['binary_bytes'] = target.stat().st_size
+        if args.strip_c:
+            manifest['unstripped_footprint'] = describe(target)
+            subprocess.run(['strip', '--strip-unneeded', str(target)], check=True)
+        manifest['strip_c'] = args.strip_c
+    manifest['build_seconds'] = time.perf_counter() - start
+    manifest['footprint'] = footprint = describe(target)
+    manifest['binary_sha256'] = footprint['binary_sha256']
+    manifest['binary_bytes'] = footprint['binary_bytes']
     if args.audit:
         subprocess.run([sys.executable, '-m', 'abi3audit', '--strict',
                         '--assume-minimum-abi3', '3.10', str(target)], check=True)

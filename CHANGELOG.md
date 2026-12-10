@@ -6,6 +6,16 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased - ProgIter 3 development]
 
+### Rust footprint experiment (M10b)
+* Keep the direct stable-ABI Rust candidate separate from high-level PyO3;
+  compare the pinned FFI-only dependency configuration with the historical
+  build. Retain the C implementation and the PyO3 implementation as controls.
+* Add isolated, ABI-audited compiler-profile sweeps with mandatory parity
+  tests, stripped C controls, binary section and compressed payload reports,
+  and shuffled benchmark order. Panic-abort profiles are experimental.
+* Verify the same selected checkout binary (or wheel) across Python minors
+  and check its hash and expected implementation.
+
 ### Release audit and Rust experiment (M10a)
 * Keep valid very large iterables usable when Python's len() or a length hint
   overflows. Unknown totals remain supported; explicit arbitrary-precision
