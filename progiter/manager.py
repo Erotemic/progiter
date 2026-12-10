@@ -72,6 +72,8 @@ from types import TracebackType
 from typing import Any, Iterable, Iterator, Type
 
 from progiter.progiter import ProgIter, ProgressStatus
+from progiter._log import (clean_text, encode_record, globally_disabled,
+                          requested_mode, resolve_mode, write_record)
 
 
 __all__ = ['ProgressManager']
@@ -301,6 +303,9 @@ class ManagedProgIter(ProgIter):
     def update_info(self, text: Any) -> None:
         if self.enabled and text is not None:
             self.info_text = text
+            if self._log_policy is not None:
+                write_record(self, 'Info: ' + clean_text(text, 240))
+                return
             self.ensure_newline()
             self._write(f'+ --- Info --- +\n{text}\n+ ------------ +\n')
             self._tryflush()
@@ -355,6 +360,8 @@ class RichProgIter(ManagedProgIter):
                  refresh_policy: str = 'auto', _self_managed: bool = False,
                  **kwargs: Any) -> None:
         # Retain the historical positional argument order of this adapter.
+        if kwargs.pop('mode', None) not in {None, 'legacy'}:
+            raise ValueError("Rich tasks do not support mode; choose a plain manager")
         if manager is None:
             manager = _RichProgIterManager(stream=kwargs.get('file', stream))
         self.task_id = None
@@ -368,7 +375,7 @@ class RichProgIter(ManagedProgIter):
             enabled=enabled, verbose=verbose, stream=stream, chunksize=chunksize,
             rel_adjust_limit=rel_adjust_limit, transient=transient, manager=manager,
             spinner=spinner, unknown_total_policy=unknown_total_policy,
-            refresh_policy=refresh_policy, **kwargs)
+            refresh_policy=refresh_policy, mode='legacy', **kwargs)
 
     @property
     def _completed(self) -> int:
@@ -743,7 +750,16 @@ class _ProgIterManager(BaseProgIterManager):
             self.prog_iters = [p for p in self.prog_iters if not p.finished]
             if len(self.prog_iters) == 0:
                 stream = self.default_progkw.get('file', self.default_progkw.get('stream'))
-                print(f'+ --- Info --- +\n{text}\n+ ------------ +', file=stream)
+                actual_stream = sys.stdout if stream is None else stream
+                mode = resolve_mode(requested_mode(self.default_progkw.get('mode')), actual_stream)
+                if mode == 'log':
+                    actual_stream.write(encode_record(actual_stream, 'Info: ' + clean_text(text, 240)))
+                    try:
+                        actual_stream.flush()
+                    except IOError:
+                        pass
+                else:
+                    print(f'+ --- Info --- +\n{text}\n+ ------------ +', file=stream)
             else:
                 self.prog_iters[0].update_info(text)
         return None
@@ -754,6 +770,14 @@ class ProgressManager(BaseProgIterManager):
     A progress manager.
 
     Manage multiple progress bars, either with rich or ProgIter.
+
+    ``mode='log'`` selects the plain backend with append-only records;
+    ``mode='auto'`` selects terminal or log presentation per task's stream.
+    These options are available with backend='auto' or 'progiter'. An
+    explicit Rich or silent backend retains its own presentation. With no
+    mode and no PROGITER_MODE environment setting, historical automatic
+    backend selection is unchanged. Additional keyword arguments become
+    task defaults (e.g. min_interval=10, max_interval=60 for log mode).
 
     CommandLine:
         xdoctest -m progiter.manager ProgressManager:0
@@ -910,9 +934,22 @@ class ProgressManager(BaseProgIterManager):
     def __init__(self, backend: str = 'auto', **kwargs: Any) -> None:
         LIVE_PROGRESS_MANAGERS[id(self)] = self
         auto_policy = kwargs.pop('auto_policy', 'auto')
-        enabled = kwargs.get('enabled', True)
-        stream = kwargs.get('stream', None)
+        enabled = kwargs.get('enabled', True) and not globally_disabled()
+        if not enabled:
+            kwargs['enabled'] = False
+        stream = kwargs.get('file', kwargs.get('stream'))
         requested_backend = backend
+        # Explicit Rich/none backends retain their presentation contract.
+        # A mode on the automatic backend deliberately selects plain ProgIter.
+        mode = kwargs.get('mode')
+        if backend in {'auto', 'progiter'}:
+            mode = requested_mode(mode)
+            if mode is not None:
+                kwargs['mode'] = mode
+                if backend == 'auto':
+                    backend = 'progiter'
+        elif mode is not None:
+            raise ValueError("mode is supported with backend='auto' or 'progiter'")
 
         # TODO: check if we are being tee-d and use progiter instead if we are.
         # Historical note: backend='auto' now has auto_policy='tty' for callers
@@ -929,6 +966,7 @@ class ProgressManager(BaseProgIterManager):
         if 'measure' in kwargs and backend != 'none':
             raise ValueError("measure is only supported with backend='none'")
         if backend == 'none':
+            kwargs.pop('mode', None)
             self.backend = _NullProgIterManager(**kwargs)
         elif backend == 'rich':
             self.backend = _RichProgIterManager(**kwargs)
@@ -1021,7 +1059,9 @@ class _NullProgIter(ManagedProgIter):
     """A shared engine with no output; disabled iteration is a pass-through."""
 
     def __init__(self, *args: Any, enabled: bool = False, **kwargs: Any) -> None:
-        super().__init__(*args, enabled=enabled, **kwargs)
+        # Silent measurement has no renderer regardless of environment.
+        kwargs.pop('mode', None)
+        super().__init__(*args, enabled=enabled, mode='legacy', **kwargs)
 
     def _render_message(self) -> None:
         self._update_eta()

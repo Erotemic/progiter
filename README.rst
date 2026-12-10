@@ -83,6 +83,51 @@ Disabled tasks do not measure progress; silent measuring tasks do. Use a
 context manager when you need deterministic finalization on early exit or an
 exception. A finished measuring task can be reused with ``reset()``.
 
+Progress for logs and coding agents
+----------------------------------
+
+Opt into append-only progress records when running in CI, capturing a
+subprocess, or working with a coding agent. The same iterator and manual
+API work in all modes:
+
+.. code:: python
+
+    from progiter import ProgIter, ProgressManager
+
+    for item in ProgIter(range(100), desc='Index images', mode='log'):
+        pass
+
+    with ProgressManager(mode='log') as pm:
+        with pm(total=100, desc='Download') as prog:
+            prog.update(100)
+
+In log mode, a started task reports its start, significant changes and final
+outcome. Automatic intermediate records are sparse (at least 10 seconds
+apart by default). They contain no cursor redraws or ANSI color sequences.
+Use ``mode='auto'`` to choose log output on noninteractive streams and the
+existing terminal display on TTYs. To force log output even under a PTY,
+configure the process environment:
+
+.. code:: bash
+
+    PROGITER_MODE=log python my_script.py
+    PROGITER_MODE=log PROGITER_MIN_INTERVAL=10 PROGITER_MAX_INTERVAL=60 python my_script.py
+    PROGITER_DISABLE=1 python my_script.py
+
+``min_interval`` and ``max_interval`` are log emission settings in seconds;
+explicit task settings override manager settings, then environment defaults.
+``PROGITER_DISABLE=1`` is a global kill switch, including for measuring tasks.
+Explicit Rich and silent manager backends retain their own presentation.
+The historical output remains the default when no mode is selected.
+
+The maximum interval is a target at observation opportunities, not a
+background timer. A cooperative ``prog.update(0)`` can report a long period
+without a count change. Use ``set_postfix(..., refresh=False)`` in tight loops:
+explicit refresh and ``step(force=True)`` intentionally bypass the automatic
+emission policy. Use a context manager for deterministic reporting of
+application exceptions or early exit. The output destination remains stdout
+unless ``stream=`` (or the ``file=`` alias) is supplied.
+
 The following gif illustrates this and more complex usage:
 
 .. image:: https://i.imgur.com/GE1h3kr.gif

@@ -16,7 +16,7 @@ class Clock:
         return self.now
 
 
-@pytest.fixture(params=['standalone', 'progiter', 'rich', 'silent'])
+@pytest.fixture(params=['standalone', 'progiter', 'rich', 'silent', 'log'])
 def factory(request):
     backend = request.param
     if backend == 'rich':
@@ -27,8 +27,11 @@ def factory(request):
             return ProgIter(stream=stream, **kwargs)
         yield make, stream, None
     else:
-        pm = ProgressManager(backend='none' if backend == 'silent' else backend,
-                             stream=stream, **({'measure': True} if backend == 'silent' else {}))
+        kwargs = {'measure': True} if backend == 'silent' else {}
+        if backend == 'log':
+            kwargs['mode'] = 'log'
+        pm = ProgressManager(backend={'silent': 'none', 'log': 'progiter'}.get(backend, backend),
+                             stream=stream, **kwargs)
         try:
             yield pm.progiter, stream, pm
         finally:

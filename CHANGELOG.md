@@ -29,6 +29,18 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   standalone disabled path. Disabled public managers do not import Rich.
   See `docs/planning/progiter_3_shared_engine.md` for migration details.
 
+### Added
+* Opt-in `mode='log'` for standalone and plain-managed tasks: sparse,
+  append-only start/progress/outcome records, sanitized descriptions and
+  extras, and cooperative no-count-change observations. `mode='auto'`
+  selects log for non-TTY streams and the existing terminal renderer for
+  TTYs (except TERM=dumb). The historical default is unchanged.
+* `PROGITER_MODE`, `PROGITER_MIN_INTERVAL`, `PROGITER_MAX_INTERVAL`, and
+  global `PROGITER_DISABLE` configuration. Explicit log settings take
+  precedence over the environment; global disable overrides enabled tasks.
+  Added fake-clock, captured-output, PTY and backend conformance tests, plus
+  deterministic output-budget benchmarks. See `docs/planning/progiter_3_log_mode.md`.
+
 ## [Version: 2.1.0] - 
 
 ### Added

@@ -83,6 +83,8 @@ from itertools import islice
 from types import TracebackType
 from typing import Any, Callable, Iterable, Iterator, Literal, NamedTuple, Type, cast
 
+from progiter._log import LogPolicy, globally_disabled, requested_mode, resolve_mode
+
 
 __all__ = [
     'ProgIter',
@@ -426,7 +428,9 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
                  enabled: bool = True, verbose: int | None = None,
                  stream: Any | None = None, chunksize: int | None = None,
                  rel_adjust_limit: float = 4.0, homogeneous: bool | str = 'auto',
-                 timer: Callable[[], float] | None = None, **kwargs: Any) -> None:
+                 timer: Callable[[], float] | None = None, *, mode: str | None = None,
+                 min_interval: float | None = None, max_interval: float | None = None,
+                 **kwargs: Any) -> None:
         """
         See attributes more arg information
 
@@ -517,6 +521,20 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
             show_total (bool):
                 if True show total time.
 
+            mode (str | None):
+                Output mode: legacy, terminal, log, or auto. Omitted uses
+                PROGITER_MODE if set, otherwise the historical legacy format.
+                Auto chooses log for non-TTY streams. Log is append-only.
+
+            min_interval (float | None):
+                Minimum automatic log emission interval in seconds (default 10).
+                Overrides PROGITER_MIN_INTERVAL. Explicit refresh bypasses it.
+
+            max_interval (float | None):
+                Desired maximum log interval at observation opportunities
+                (default 60, or min_interval if larger). Overrides
+                PROGITER_MAX_INTERVAL. No background refresh is implied.
+
             **kwargs: accepts most of the tqdm api
         """
         if desc is None:
@@ -560,12 +578,21 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
             raise ValueError('ProgIter given unknown kwargs {}'.format(kwargs))
         # ----------------------------
 
-        enabled = enabled and not explicitly_disabled and (verbose is None or verbose > 0)
+        enabled = (enabled and not explicitly_disabled and
+                   (verbose is None or verbose > 0) and not globally_disabled())
         if not isinstance(freq, int) or freq < 1:
             raise ValueError('freq (or miniters) must be a positive integer')
         if stream is None:
             stream = sys.stdout
 
+        self.mode = resolve_mode(requested_mode(mode), stream)
+        self._log_policy = (LogPolicy(min_interval, max_interval)
+                            if self.mode == 'log' else None)
+        if self._log_policy is not None:
+            clearline = False
+            # Keep sampling at least as frequently as the desired maximum
+            # gap when the existing adaptive scheduler allows it.
+            time_thresh = min(time_thresh, self._log_policy.max_interval)
         self.stream = stream
         self.iterable = iterable
         self.desc = desc
@@ -706,6 +733,8 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         """
         Initialize all variables used in the internal state
         """
+        if self._log_policy is not None:
+            self._log_policy.reset()
         # Prepare for iteration
         if self.total is None:
             self.total = _infer_length(self.iterable)
@@ -853,7 +882,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
             self._update_eta()
             elapsed_changed = (self._total_seconds != self._display_elapsed if self._microseconds
                                else int(self._total_seconds) != int(self._display_elapsed))
-            if (self._always_render_final or status != 'completed' or
+            if (self._log_policy is not None or self._always_render_final or status != 'completed' or
                     self._iter_idx != self._display_measurement.idx or
                     self._display_template_key != self._message_template_key() or
                     (self.show_times and self.show_eta and self._display_eta != self._est_seconds_left) or
@@ -957,7 +986,10 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
 
     def _scheduled_display(self) -> None:
         """Automatic display hook, separate from explicit refresh/finalization."""
-        self.display_message()
+        if self._log_policy is None:
+            self.display_message()
+        else:
+            self._display_sample(automatic=True)
 
     def step(self, inc: int = 1, force: bool = False) -> None:
         """
@@ -1014,8 +1046,12 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         """
         _prev_measurement = self._measurements[-1]
         if _prev_measurement.idx == self._iter_idx:
-            # We already recorded this time measurement
-            # raise AssertionError("PROBABLY SHOULD NOT BE HERE")
+            # Cooperative log observations (e.g. update(0)) advance elapsed
+            # time without inventing a count or corrupting the rate window.
+            if self._log_policy is not None:
+                now = self._timer()
+                self._total_seconds = now - self._start_time
+                self._display_timedelta = now - self._display_measurement.time
             return
 
         _curr_measurement = Measurement(self._iter_idx, self._timer())
@@ -1203,6 +1239,8 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
             >>> print(repr(self.format_message_parts()[1]))
             ' 1.00% of 10x100... '
         """
+        if self._log_policy is not None:
+            return '', self._log_policy.format(self, self._snapshot()), AT_END
         from datetime import timedelta
         if self._msg_template_key != self._message_template_key():
             self._update_message_template()
@@ -1288,7 +1326,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
             safe message
              100.00% 3/3...
         """
-        if self.enabled and not self._cursor_at_newline:
+        if self.enabled and self._log_policy is None and not self._cursor_at_newline:
             self._write(AT_END)
             self._prev_msg_len = 0
             self._cursor_at_newline = True
@@ -1303,12 +1341,30 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
             if not self.finished:
                 self.begin()
             return
-        # When we make a display, ensure need to have a recent time measurement
-        if self._curr_measurement.idx != self._iter_idx:
+        if (self._log_policy is not None and self.finished and
+                self._log_policy.last is not None and
+                self._log_policy.last.status != 'running'):
+            return
+        self._display_sample(automatic=False)
+
+    def _display_sample(self, automatic: bool) -> None:
+        # Log observations can advance elapsed time even with no new count.
+        if (self._curr_measurement.idx != self._iter_idx or
+                (self._log_policy is not None and not automatic and not self.finished)):
             self._measure_time()
 
-        self._render_message()
-        self._display_measurement = self._curr_measurement
+        if self._log_policy is None:
+            self._render_message()
+            self._display_measurement = self._curr_measurement
+        else:
+            # The scheduler's observation clock is separate from the log
+            # policy's last emitted record. Suppression does not erase it.
+            snap = self._snapshot()
+            if not automatic or self._log_policy.should_emit(
+                    snap, show_eta=self.show_times and self.show_eta):
+                self._render_message()
+            self._display_measurement = Measurement(
+                self._iter_idx, self._start_time + self._total_seconds)
         self._display_template_key = self._message_template_key()
         self._display_eta = self._est_seconds_left
         self._display_elapsed = self._total_seconds
@@ -1316,7 +1372,10 @@ class ProgIter(_TQDMCompat, _BackwardsCompat):
         self._force_next_display = False
 
     def _render_message(self) -> None:
-        """Render the current sample with the legacy text formatter."""
+        """Render the current sample using the selected output policy."""
+        if self._log_policy is not None:
+            self._log_policy.emit(self, self._snapshot())
+            return
         before, msg, after = self.format_message_parts()
         msg_len = len(msg)  # TODO account for unicode
         if self.clearline:

@@ -46,6 +46,7 @@ def main():
             'bare': lambda: range(args.items),
             'disabled': lambda: ProgIter(range(args.items), enabled=False),
             'default': lambda: ProgIter(range(args.items), stream=stream),
+            'log': lambda: ProgIter(range(args.items), stream=stream, mode='log'),
             'homogeneous': lambda: ProgIter(range(args.items), stream=stream,
                                             homogeneous=True),
             'manager.plain': lambda: managed('progiter'),
