@@ -29,7 +29,7 @@ class Clock:
         return self.now
 
 
-def simulate(workload, mode):
+def simulate(workload, mode, *, compact=False):
     stream = StringIO()
     clock = Clock()
     options = dict(stream=stream, timer=clock, time_thresh=2, mode=mode,
@@ -38,14 +38,14 @@ def simulate(workload, mode):
         with ProgressManager(backend='progiter', **options) as pm:
             with pm(total=100, desc='parent') as parent:
                 for i in range(100):
-                    with pm(total=10, desc=f'child {i}', parent=parent) as child:
+                    with pm(total=10, desc=f'child {i}', parent=parent, log_compact=compact) as child:
                         for _ in range(10):
                             clock.now += 0.01
                             child.update()
                     parent.update()
     else:
         total = None if workload == 'unknown' else 1200
-        p = ProgIter(total=total, desc=workload, **options)
+        p = ProgIter(total=total, desc=workload, log_compact=compact, **options)
         with p:
             for i in range(1200):
                 if workload == 'fast':
@@ -67,6 +67,8 @@ def simulate(workload, mode):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--tokenizer', help='Optional tiktoken encoding name')
+    parser.add_argument('--compact', action='store_true',
+                        help='Include opt-in compact text log mode (children only for fanout)')
     args = parser.parse_args()
     if globally_disabled():
         parser.error('Unset PROGITER_DISABLE to measure output budgets')
@@ -80,8 +82,10 @@ def main():
     results = {}
     for workload in ('fast', 'steady', 'unknown', 'variable', 'idle', 'fanout'):
         results[workload] = {}
-        for mode in ('legacy', 'log', 'jsonl'):
-            text = simulate(workload, mode)
+        modes = ['legacy', 'log', 'jsonl'] + (['log_compact'] if args.compact else [])
+        for mode in modes:
+            compact = mode == 'log_compact'
+            text = simulate(workload, 'log' if compact else mode, compact=compact)
             counts = dict(bytes_utf8=len(text.encode('utf8')),
                           records=len([s for s in re.split(r'[\r\n]+', text) if s]),
                           carriage_returns=text.count('\r'), newlines=text.count('\n'))

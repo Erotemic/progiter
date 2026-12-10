@@ -1,0 +1,214 @@
+{
+  "baseline": "hand-written reference solutions",
+  "corpus_version": 4,
+  "results": [
+    {
+      "corpus_version": 4,
+      "case": "wrap-loop",
+      "split": "development",
+      "category": "conformance",
+      "candidate_bytes": 145,
+      "context_statements": 0,
+      "context_items": 0,
+      "progiter_imports": [
+        "progiter.ProgIter"
+      ],
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "corpus_version": 4,
+      "case": "manual-bytes",
+      "split": "development",
+      "category": "conformance",
+      "candidate_bytes": 264,
+      "context_statements": 1,
+      "context_items": 1,
+      "progiter_imports": [
+        "progiter.ProgIter"
+      ],
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "corpus_version": 4,
+      "case": "unknown-total",
+      "split": "development",
+      "category": "conformance",
+      "candidate_bytes": 158,
+      "context_statements": 0,
+      "context_items": 0,
+      "progiter_imports": [
+        "progiter.ProgIter"
+      ],
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "corpus_version": 4,
+      "case": "early-exit",
+      "split": "held-out",
+      "category": "conformance",
+      "candidate_bytes": 247,
+      "context_statements": 1,
+      "context_items": 1,
+      "progiter_imports": [
+        "progiter.ProgIter"
+      ],
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "corpus_version": 4,
+      "case": "nested-tasks",
+      "split": "development",
+      "category": "conformance",
+      "candidate_bytes": 262,
+      "context_statements": 0,
+      "context_items": 0,
+      "progiter_imports": [
+        "progiter.ProgressManager"
+      ],
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "corpus_version": 4,
+      "case": "metrics-and-reuse",
+      "split": "held-out",
+      "category": "conformance",
+      "candidate_bytes": 277,
+      "context_statements": 0,
+      "context_items": 0,
+      "progiter_imports": [
+        "progiter.ProgIter"
+      ],
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "corpus_version": 4,
+      "case": "async-receive",
+      "split": "held-out",
+      "category": "conformance",
+      "candidate_bytes": 213,
+      "context_statements": 0,
+      "context_items": 0,
+      "progiter_imports": [
+        "progiter.ProgIter"
+      ],
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "corpus_version": 4,
+      "case": "pool-map",
+      "split": "held-out",
+      "category": "conformance",
+      "candidate_bytes": 258,
+      "context_statements": 0,
+      "context_items": 0,
+      "progiter_imports": [
+        "progiter.concurrent.ProgressMapper"
+      ],
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "corpus_version": 4,
+      "case": "threaded-increments",
+      "split": "held-out",
+      "category": "conformance",
+      "candidate_bytes": 548,
+      "context_statements": 3,
+      "context_items": 3,
+      "progiter_imports": [
+        "progiter.ProgIter"
+      ],
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "corpus_version": 4,
+      "case": "stream-transfer",
+      "split": "held-out",
+      "category": "conformance",
+      "candidate_bytes": 386,
+      "context_statements": 1,
+      "context_items": 1,
+      "progiter_imports": [
+        "progiter.ProgIter"
+      ],
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "corpus_version": 4,
+      "case": "compose-pairs",
+      "split": "held-out",
+      "category": "composition",
+      "candidate_bytes": 218,
+      "context_statements": 0,
+      "context_items": 0,
+      "progiter_imports": [
+        "progiter.ProgIter"
+      ],
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "corpus_version": 4,
+      "case": "compose-futures",
+      "split": "held-out",
+      "category": "composition",
+      "candidate_bytes": 290,
+      "context_statements": 0,
+      "context_items": 0,
+      "progiter_imports": [
+        "progiter.ProgIter"
+      ],
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "corpus_version": 4,
+      "case": "adopt-progress",
+      "split": "development",
+      "category": "adoption",
+      "candidate_bytes": 141,
+      "context_statements": 0,
+      "context_items": 0,
+      "progiter_imports": [
+        "progiter.ProgIter"
+      ],
+      "passed": true,
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  ]
+}

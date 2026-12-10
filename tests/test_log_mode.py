@@ -298,7 +298,7 @@ def test_rich_and_silent_ignore_environment_mode(monkeypatch):
     stream = StringIO()
     with ProgressManager(backend='rich', stream=stream) as pm:
         p = pm.progiter(total=1)
-        assert p.mode == 'legacy' and p._log_policy is None
+        assert p.mode == 'rich' and p._log_policy is None
         p.update()
     with ProgressManager(backend='none', measure=True, stream=stream) as pm:
         p = pm.progiter(total=1)
@@ -379,3 +379,72 @@ def test_log_max_interval_caps_sampling_threshold():
     p.update(0)
     assert len(records(p)) == 2
     p.close()
+
+
+def test_compact_short_task_retains_terminal_and_events():
+    events = []
+    p = make(total=3, log_compact=True, event_sink=events.append)
+    with p:
+        assert records(p) == []
+        p.update(3)
+    assert len(records(p)) == 1
+    assert records(p)[0].startswith('Progress: completed, 3/3')
+    assert [e.event for e in events] == ['start', 'terminal']
+    p.reset()
+    with p:
+        assert len(records(p)) == 1
+        p.update(3)
+    assert len(records(p)) == 2
+    assert events[0].snapshot.run_id != events[2].snapshot.run_id
+
+
+@pytest.mark.parametrize('error, status', [(ValueError, 'failed'),
+                                           (KeyboardInterrupt, 'cancelled')])
+def test_compact_log_does_not_hide_failure(error, status):
+    p = make(log_compact=True)
+    with pytest.raises(error):
+        with p:
+            p.update()
+            raise error('oops')
+    assert len(records(p)) == 1
+    assert records(p)[0].startswith(f'Progress: {status}, 1/100')
+
+
+def test_compact_long_task_and_idle_label():
+    clock = Clock()
+    p = make(timer=clock, log_compact=True, min_interval=10, max_interval=20)
+    with p:
+        clock.now += 20
+        p.update(0)
+        assert records(p)[0].startswith('Progress: running, 0/100')
+        assert 'no count change since start' in records(p)[0]
+        clock.now += 20
+        p.update(0)
+        assert 'no count change since previous report' in records(p)[1]
+        clock.now += 20
+        p.update(100)
+    assert records(p)[-1].startswith('Progress: completed, 100/100')
+
+
+def test_compact_manager_defaults_override_and_explicit_refresh():
+    stream = StringIO()
+    with ProgressManager(mode='log', log_compact=True, stream=stream) as pm:
+        with pm(total=1, desc='brief') as p:
+            p.update()
+        with pm(total=1, desc='visible', log_compact=False) as p:
+            p.update()
+        with pm(total=1, desc='explicit') as p:
+            p.refresh()
+            p.update()
+    lines = stream.getvalue().splitlines()
+    assert [line.split(',')[0] for line in lines] == [
+        'brief: completed', 'visible: started', 'visible: completed',
+        'explicit: running', 'explicit: completed']
+
+
+def test_compact_does_not_change_jsonl_lifecycle():
+    import json
+    p = make(total=1, mode='jsonl', log_compact=True)
+    with p:
+        p.update()
+    assert [json.loads(line)['event'] for line in records(p)] == ['start', 'terminal']

@@ -27,5 +27,6 @@ from progiter import progiter
 from progiter.manager import (ProgressManager,)
 from progiter.progiter import (ProgIter,)
 from progiter._events import ProgressSnapshot, ProgressEvent, ProgressStatus
+from progiter._manual import ProgressUpdates, ProgressStream
 
-__all__ = ['ProgIter', 'ProgressManager', 'ProgressSnapshot', 'ProgressEvent', 'ProgressStatus', 'manager', 'progiter']
+__all__ = ['ProgIter', 'ProgressManager', 'ProgressSnapshot', 'ProgressEvent', 'ProgressStatus', 'ProgressUpdates', 'ProgressStream', 'manager', 'progiter']

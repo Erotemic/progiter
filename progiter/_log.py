@@ -17,8 +17,8 @@ def requested_mode(mode: str | None) -> str | None:
     if mode is None:
         return None
     mode = mode.strip().lower()
-    if mode not in {'auto', 'legacy', 'terminal', 'log', 'jsonl'}:
-        raise ValueError(f'Unknown ProgIter mode {mode!r}; choose auto, legacy, terminal, log, or jsonl')
+    if mode not in {'auto', 'legacy', 'terminal', 'log', 'jsonl', 'silent', 'rich'}:
+        raise ValueError(f'Unknown ProgIter mode {mode!r}; choose auto, legacy, terminal, log, jsonl, silent, or rich (manager only)')
     return mode
 
 
@@ -90,7 +90,9 @@ def _milestone(snap: _ProgressSnapshot) -> int:
 class LogPolicy:
     """Emission decisions depend on the last emitted, not last sampled, state."""
 
-    def __init__(self, min_interval: float | None, max_interval: float | None):
+    def __init__(self, min_interval: float | None, max_interval: float | None,
+                 *, compact: bool = False):
+        self.compact = compact
         self.min_interval = _interval(min_interval, 'PROGITER_MIN_INTERVAL', 10.0)
         self.max_interval = _interval(max_interval, 'PROGITER_MAX_INTERVAL',
                                       max(60.0, self.min_interval))
@@ -100,6 +102,7 @@ class LogPolicy:
 
     def reset(self) -> None:
         self.last: _ProgressSnapshot | None = None
+        self.has_written = False
 
     def should_emit(self, snap: _ProgressSnapshot, *, show_eta: bool) -> bool:
         prev = self.last
@@ -157,12 +160,17 @@ class LogPolicy:
                 import time
                 fields.append('wall=' + time.strftime('%Y-%m-%d %H:%M:%S'))
         if unchanged:
-            fields.append('no count change since previous report')
+            fields.append('no count change since previous report' if self.has_written
+                          else 'no count change since start')
         extra = prog._extra_fn() if prog._extra_fn is not None else prog.extra
         if extra:
             fields.append(clean_text(extra))
         return ', '.join(fields)
 
     def emit(self, prog: ProgIter, snap: _ProgressSnapshot) -> None:
-        write_record(prog, self.format(prog, snap))
+        if not (self.compact and self.last is None and snap.status == 'running'):
+            write_record(prog, self.format(prog, snap))
+            self.has_written = True
+        # Preserve the normal emission schedule and event lifecycle even when
+        # the initial text record is intentionally omitted.
         self.last = snap

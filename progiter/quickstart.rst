@@ -4,7 +4,8 @@ ProgIter quick reference
 Progress for Python loops, async sources, manual work, and multiple tasks. No mandatory
 runtime dependencies. The plain engine is synchronous. Install with
 ``pip install progiter``. For full signatures use ``help(ProgIter)`` and
-``help(ProgressManager.progiter)``.
+``help(ProgressManager.__call__)``. Use the iterable as the only positional
+argument; pass options by keyword.
 
 Iterate
 -------
@@ -17,7 +18,9 @@ Iterate
     assert results == [0, 1, 4, 9, 16]
 
 The wrapper counts items yielded, not successful processing. It infers total
-from len() or a length hint when available. Pass total= explicitly if known.
+from len() or a length hint when available. A length hint is an estimate, not
+proof of a total. Pass total= explicitly if known. No context manager is needed
+when the source is consumed to exhaustion.
 For a generator without a length hint, the total stays unknown unless set:
 
 .. code:: python
@@ -28,6 +31,20 @@ For a generator without a length hint, the total stays unknown unless set:
     assert list(prog) == [0, 1, 2, 3]
     assert prog.n == 4 and prog.status == 'completed'
 
+Compose with Python iterators
+-----------------------------
+
+Use ordinary Python operations instead of learning a progress-specific map,
+zip, or enumerate. Pass a total if the composed iterator has no known length.
+
+.. code:: python
+
+    from progiter import ProgIter
+    xs, ys = [1, 2, 3], [10, 20]
+    pairs = ProgIter(zip(xs, ys), total=min(len(xs), len(ys)), mode='log')
+    assert [a + b for a, b in pairs] == [11, 22]
+    assert list(ProgIter(map(abs, [-1, -2]), total=2, mode='silent')) == [1, 2]
+
 Manual work and confirmed completion
 ------------------------------------
 
@@ -35,14 +52,15 @@ Manual work and confirmed completion
 
     from progiter import ProgIter
 
-    with ProgIter(total=12, desc='Download', mode='log') as prog:
-        for chunk in (b'abc', b'defgh', b'ijkl'):
-            # Write the chunk successfully, then report its length.
-            prog.update(len(chunk))
+    prog = ProgIter(total=12, desc='Download', mode='log')
+    for chunk in (b'abc', b'defgh', b'ijkl'):
+        # Write the chunk successfully, then report its length.
+        prog.update(len(chunk))
+    prog.close()
     assert prog.n == 12 and prog.status == 'completed'
 
 update(n=1) adds n, not an absolute count; it starts lazily. step(inc=1)
-is equivalent. update(0) observes without advancing. Do not also call
+is a compatibility spelling. update(0) observes without advancing. Do not also call
 update() once per item in an iterable wrapper unless you intend to add counts.
 Use manual mode for completed work, bytes, batches, or work reported by other
 code. An unknown manual total is permitted. Assign prog.total when it becomes
@@ -92,10 +110,11 @@ Extra information and reuse
 
     from progiter import ProgIter
 
-    with ProgIter(total=2, mode='log') as prog:
-        prog.update()
-        prog.set_postfix(errors=0, cached=1, refresh=False)
-        prog.update()
+    prog = ProgIter(total=2, mode='log')
+    prog.update()
+    prog.set_postfix(errors=0, cached=1, refresh=False)
+    prog.update()
+    prog.close()
     prog.reset(total=1)
     prog.update()
     prog.close()
@@ -116,18 +135,21 @@ Multiple tasks
 
     from progiter import ProgressManager
 
-    with ProgressManager(mode='log') as pm:
-        for group in pm.progiter(range(2), desc='Groups'):
-            for item in pm.progiter(range(3), desc=f'Group {group}'):
-                pass
+    pm = ProgressManager(mode='log')
+    for group in pm(range(2), desc='Groups'):
+        for item in pm(range(3), desc=f'Group {group}'):
+            pass
 
-pm.progiter(iterable=None, total=None, desc=None, **options) returns a managed
-ProgIter; pm(...) and pm.new(...) are aliases. Manager options become task
-defaults. Specify backend='progiter' to force plain synchronous presentation,
-backend='rich' for optional Rich live output, or backend='none' to disable.
-Without a mode override, backend='auto' can choose Rich if installed.
-Do not pass mode to an explicit rich or none manager. Managers finalize active
-tasks on context exit. They do not provide synchronized cross-thread updates.
+pm(iterable, desc=..., total=..., **options) creates a managed ProgIter.
+pm.progiter() and pm.new() are compatibility names for the same factory.
+Manager options become task defaults. The task automatically starts and
+finishes on exhaustion, so a manager context is not needed. A manager scope
+is useful to finalize multiple unfinished tasks together on exit or failure.
+Use mode='rich' for optional Rich presentation; mode='auto' selects the
+plain terminal/log policy rather than choosing Rich based on installation.
+Without an explicit mode or environment override, the historical automatic
+backend selection remains unchanged. Keep tasks owner-driven; see
+collect_updates() below for a thread-safe reporting counter.
 
 Silent measurement versus disabling
 ------------------------------------
@@ -136,10 +158,14 @@ Silent measurement versus disabling
 
     from progiter import ProgIter, ProgressManager
 
-    with ProgressManager(backend='none', measure=True) as pm:
-        prog = pm.progiter(range(3))
-        assert list(prog) == [0, 1, 2]
+    prog = ProgIter(range(3), mode='silent')
+    assert list(prog) == [0, 1, 2]
     assert prog.n == 3 and prog.status == 'completed'
+
+    pm = ProgressManager(mode='silent')
+    managed = pm(range(3))
+    assert list(managed) == [0, 1, 2]
+    assert managed.n == 3 and managed.status == 'completed'
 
     disabled = ProgIter(range(3), enabled=False)
     assert list(disabled) == [0, 1, 2]
@@ -156,7 +182,10 @@ Use mode='log' for captured logs, CI, and coding agents, including under a PTY.
 mode='auto' selects terminal on interactive streams (unless TERM=dumb), log
 otherwise. mode='terminal' uses existing terminal formatting; mode='legacy'
 is the historical default. mode='jsonl' emits versioned JSON objects, one per
-line, with the same sparse policy as log. The default destination is stdout; use stream=
+line, with the same sparse policy as log. mode='silent' keeps measurement
+and callbacks without output. mode='rich' is available on ProgressManager
+only, requires Rich, and is not a portable environment setting for scripts
+that also construct standalone ProgIter tasks. The default destination is stdout; use stream=
 (or file=) to select another text stream. Use stderr when stdout carries data.
 
 .. code:: python
@@ -177,11 +206,19 @@ Set environment policy before constructing tasks, for example:
     PROGITER_MAX_PROBE_ITEMS=4 python my_script.py
 
 Explicit task settings override manager defaults, then environment, then
-library defaults. PROGITER_DISABLE=1 overrides all enabling. Explicit Rich
-and none backends retain their own presentation. Log intervals are seconds:
+library defaults for plain tasks. PROGITER_DISABLE=1 overrides all enabling.
+Legacy backend='progiter' selects plain presentation; backend='rich' selects
+Rich; backend='none', measure=True selects silent measurement, and
+backend='none' without measure disables measurement. A manager's Rich or
+null backend is fixed, so its tasks cannot switch backend via mode.
+Explicit Rich/none backends retain their own presentation; conflicting
+explicit selectors raise a configuration error. Log intervals are seconds:
 min_interval=10 by default, max_interval=max(60, min_interval) by default.
 Explicit refresh bypasses the minimum. Automatic records are sparse and include
-start and observed outcomes. The max interval is a desired gap at observation
+start and observed outcomes. For short child tasks, log_compact=True omits
+the initial text start record but still emits intermediate observations and
+every started task's terminal outcome. It does not affect JSONL or callbacks.
+Leave it off for top-level tasks that need an immediate start announcement. The max interval is a desired gap at observation
 opportunities, not a deadline. A synchronous iterator cannot report while
 blocked inside user code or guarantee a wall-clock heartbeat. "No count change"
 means only no change between observations, not proof of a stuck process.
@@ -196,8 +233,9 @@ Snapshots are immutable; to_dict() returns a detached JSON-compatible dict.
 
     from progiter import ProgIter
 
-    with ProgIter(total=12, unit='byte', mode='log') as prog:
-        prog.update(12)
+    prog = ProgIter(total=12, unit='byte', mode='log')
+    prog.update(12)
+    prog.close()
     stats = prog.snapshot()
     assert stats.completed == 12 and stats.status == 'completed'
     assert stats.unit == 'byte'
@@ -223,8 +261,9 @@ For machine consumers, use a dedicated text stream and mode='jsonl'.
     from progiter import ProgIter
 
     stream = io.StringIO()
-    with ProgIter(total=2, mode='jsonl', stream=stream, task_id='index') as prog:
-        prog.update(2)
+    prog = ProgIter(total=2, mode='jsonl', stream=stream, task_id='index')
+    prog.update(2)
+    prog.close()
     records = [json.loads(line) for line in stream.getvalue().splitlines()]
     assert records[0]['event'] == 'start'
     assert records[-1]['event'] == 'terminal'
@@ -241,11 +280,13 @@ output using a silent measuring manager:
     from progiter import ProgressManager
 
     events = []
-    with ProgressManager(backend='none', measure=True, event_sink=events.append) as pm:
-        with pm(total=1, task_id='parent') as parent:
-            for item in pm(range(2), parent=parent, unit='image', metadata={'group': 1}):
-                pass
-            parent.update()
+    pm = ProgressManager(mode='silent', event_sink=events.append)
+    parent = pm(total=1, task_id='parent')
+    parent.begin()
+    for item in pm(range(2), parent=parent, unit='image', metadata={'group': 1}):
+        pass
+    parent.update()
+    parent.close()
     assert events[-1].event == 'terminal'
     assert events[-1].snapshot.status == 'completed'
 
@@ -284,8 +325,8 @@ body exceptions and cancellation, even when the caller retains the iterator.
             yield item
 
     async def main():
-        async with ProgIter(source(), desc='Receive', mode='log') as prog:
-            items = [item async for item in prog]
+        prog = ProgIter(source(), desc='Receive', mode='log')
+        items = [item async for item in prog]
         assert items == [0, 1, 2]
         assert prog.n == 3 and prog.status == 'completed'
 
@@ -298,49 +339,73 @@ context finalizes the progress task, not arbitrary resources. Output and
 callbacks are synchronous on the consuming event-loop thread; they must
 not block it for long. There is no concurrent access to a single task.
 
-For independent work, use ProgressManager.map() instead of updating a
-shared progress object from worker threads or processes.
+For independent work with an existing executor, compose with Python's
+standard result iterators. This measures delivered results, not worker
+completions that are waiting in a buffer.
 
 .. code:: python
 
-    from progiter import ProgressManager
+    from concurrent.futures import ThreadPoolExecutor
+    from progiter import ProgIter
 
-    with ProgressManager(mode='log') as pm:
-        values = list(pm.map(abs, [-3, -1, 2], max_workers=2, desc='Compute'))
-        pm.write('Results collected')
+    items = [-3, -1, 2]
+    with ThreadPoolExecutor(2) as pool:
+        values = list(ProgIter(pool.map(abs, items), total=len(items), mode='log'))
     assert values == [3, 1, 2]
 
-map() is lazy and returns an iterator. It counts successful observed future
-results, which can be ahead of the results delivered to the caller. Results
-are returned in input order unless ordered=False (observed completion order,
-with arbitrary tie order). A worker or source failure propagates when observed,
-even in ordered mode. max_pending=32 by default bounds submitted but unconsumed
-work, including buffered results; set it independently of max_workers. It
-accepts executor='thread' (default), executor='process', or a caller-owned
-concurrent.futures.Executor. Process workers require picklable functions and
-arguments. Owned process pools use spawn; put the call under the usual
-if __name__ == '__main__' guard in scripts and use importable worker functions.
-For a custom process start context or pool lifetime, supply an existing pool.
+If you need bounded outstanding work, completion-based accounting, and
+cooperative idle observations, configure a ProgressMapper. Its map methods
+accept only a function and one or more iterables, like Python's map; put all
+execution and progress configuration on the mapper itself.
 
-On early termination, explicitly close the map iterator to cancel queued
-work and shut down an owned pool. Running jobs cannot be forcibly cancelled;
-owned pools wait for them. Borrowed pools are never shut down and their
-running jobs may outlive the iterator.
+.. code:: python
+
+    import operator
+    from progiter.concurrent import ProgressMapper
+
+    mapper = ProgressMapper(max_workers=2, max_pending=4, desc='Compute', mode='log')
+    assert list(mapper.map(abs, [-3, -1, 2])) == [3, 1, 2]
+    assert list(mapper.map(operator.add, [1, 2, 3], [10, 20])) == [11, 22]
+
+map() is lazy, stops at the shortest input, and returns results in input
+order. Source and worker exceptions are delivered in input order too; executor
+infrastructure errors can surface immediately. Use map_unordered() for observed
+completion order, with arbitrary tie order and immediate observed failures.
+Counts reflect successful observed futures, which may be ahead of delivered
+results. A total is inferred only when all inputs have len(); otherwise
+specify total= on the mapper if known. Full exhaustion completes the task
+even if the total was inaccurate. Parallel input consumption can run ahead
+of delivery. This is not a drop-in replacement for every aspect of builtin
+map, e.g. the Python 3.14 strict option or resuming after a function error.
+
+max_pending=32 bounds outstanding work, including buffered results. The mapper
+creates an executor per call unless a caller-owned Executor is supplied.
+Use executor='process' for spawn-based processes; put script calls under the
+usual if __name__ == '__main__' guard and use picklable functions and arguments.
+A manager=pm can be supplied to share an existing display and task defaults.
+The older pm.map(...) remains a compatibility API: one source, configuration
+on the method, and immediate observed failures even in ordered mode.
+
+Neither a mapper nor a manager scope is necessary when fully consumed. On early
+termination, explicitly close the result iterator to cancel queued work and
+shut down an owned pool. Running jobs cannot be forcibly cancelled; owned pools
+wait for them. Borrowed pools are never shut down; their running jobs may outlive
+the iterator.
 
 .. code:: python
 
     from contextlib import closing
-    from progiter import ProgressManager
+    from progiter.concurrent import ProgressMapper
 
-    with ProgressManager(mode='log') as pm:
-        with closing(pm.map(abs, range(100), max_pending=4)) as results:
-            assert next(results) == 0
+    mapper = ProgressMapper(mode='log', max_pending=4)
+    with closing(mapper.map(abs, range(100))) as results:
+        assert next(results) == 0
 
-While waiting for workers, map() polls every poll_interval=1.0 seconds by
-default (None disables polling). This lets the owner report idle observations
-without a background progress thread; it does not force an emitted record,
-interrupt a blocked source iterator, or run while the consumer processes a
-result. Disabled progress still runs the work but does not poll for progress.
+While waiting for workers, the mapper polls every poll_interval=1.0 seconds by
+default (None disables polling). This lets the owner observe idle time without
+a background progress thread; it does not force an emitted record, interrupt
+a blocked source iterator, or run while the consumer processes a result.
+Disabled progress still runs the work but does not poll for progress.
 
 Call pm.write(message) on the progress owner for an informational message
 on the manager's default stream: legacy text on a fresh line, sanitized log
@@ -350,6 +415,74 @@ not a global logging interceptor. Nested contexts of the same manager keep
 the outer scope active; only the outermost exit closes its remaining tasks.
 Keep manager lifetimes in one thread or non-overlapping async scopes. Separate
 Rich managers sharing a live display still share its console.
+
+Threaded manual reporting
+-------------------------
+
+Prefer standard executor result iteration or ProgressMapper when each worker returns a result. If existing worker code
+needs to report sub-job increments, use a manual task's collect_updates().
+Only the returned counter is thread-safe, not ProgIter itself.
+
+.. code:: python
+
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from progiter import ProgIter
+
+    with ProgIter(total=6, desc='Work', mode='log') as prog:
+        with prog.collect_updates() as updates:
+            def work(n):
+                for _ in range(n):
+                    # Report completed work (not scheduled work).
+                    updates.update()
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [pool.submit(work, n) for n in (2, 4)]
+                for future in as_completed(futures):
+                    future.result()
+                    updates.drain()
+    assert prog.n == 6 and prog.status == 'completed'
+
+Workers call updates.update(n) with a nonnegative integer. The owner calls
+drain() to transfer pending counts to the task; it returns the drained count.
+A zero batch is an idle observation. Drain periodically for live feedback;
+otherwise increments remain pending until the counter closes. Neither workers
+nor a background thread invoke progress rendering. Join producers before
+closing the counter: late updates raise RuntimeError. close() seals and drains
+the counter, not the task; use an enclosing task context for lifecycle. Do not
+reset or close the task before the counter. Delivery errors propagate and seal
+the counter; a possibly applied batch must not be retried. This adapter is
+for threads in one process, not multiprocessing or overlapping async scopes.
+
+File and stream transfers
+-------------------------
+
+Use a manual task's wrap_stream(file) to count actual returned reads and
+writes. Keep the source/sink and progress lifetimes explicit.
+
+.. code:: python
+
+    from io import BytesIO
+    from progiter import ProgIter
+
+    with BytesIO(b'hello world') as raw:
+        with ProgIter(total=11, unit='byte', desc='Read', mode='log') as prog:
+            reader = prog.wrap_stream(raw)
+            assert reader.read(5) == b'hello'
+            assert reader.read() == b' world'
+    assert prog.n == 11 and prog.status == 'completed'
+
+Binary streams count bytes and text streams count characters, not encoded
+bytes. Choose the unit and total explicitly. Supported operations are read,
+read1, readline, readlines, readinto, readinto1, write, and line iteration,
+provided the underlying file supports them. Partial reads/writes count their
+actual returned length; None and empty results count zero. A raising I/O
+call counts nothing, even if it has partial side effects. Counts reflect
+transfers, not file position or durable writes. Rereading counts again.
+The adapter is deliberately not a transparent IOBase replacement; use
+reader.raw for unmetered operations such as seek, flush, and close. Manage the
+raw file separately. Do not reuse the adapter after task reset or termination,
+nor call its counted methods from a worker thread. Use a task context to
+record I/O exceptions as failures.
 
 Common options and methods
 --------------------------
@@ -379,5 +512,5 @@ Common options and methods
 
 Type hints preserve iterable item types: ProgIter[T] and manager-created tasks
 iterate over T (synchronous or asynchronous sources). Use a plain ProgIter
-when you only need one task. General synchronized manual updates and a
-background heartbeat are not implemented in this version.
+when you only need one task. General concurrent mutation and a background heartbeat are not supported.
+Use collect_updates() for synchronized producer reporting.

@@ -54,15 +54,18 @@ Manual work and lifecycle
 
     from progiter import ProgIter
 
-    with ProgIter(total=3, desc='Work', mode='log') as prog:
-        for item in range(3):
-            # Report work after it succeeds.
-            prog.update()
-            prog.set_postfix(errors=0, refresh=False)
+    prog = ProgIter(total=3, desc='Work', mode='log')
+    for item in range(3):
+        # Report work after it succeeds.
+        prog.update()
+        prog.set_postfix(errors=0, refresh=False)
+    prog.close()
     assert prog.n == 3 and prog.status == 'completed'
 
-An iterator counts yielded items. Manual updates count explicitly reported
-work. Use a context manager to record exceptions and early termination;
+An iterator counts yielded items and finalizes on exhaustion. Manual updates
+count explicitly reported work. No context manager is required for either
+ordinary iteration or explicit manual closure. Use a context manager to record
+exceptions and early termination;
 ``close()`` does not imply successful completion. After a run finishes,
 ``reset()`` prepares a new run but does not rewind a consumed iterator.
 
@@ -73,48 +76,69 @@ Multiple tasks and silent measurement
 
     from progiter import ProgressManager
 
-    with ProgressManager(mode='log') as pm:
-        for group in pm.progiter(range(2), desc='Groups'):
-            for item in pm.progiter(range(3), desc=f'Group {group}'):
-                pass
+    pm = ProgressManager(mode='log')
+    for group in pm(range(2), desc='Groups'):
+        for item in pm(range(3), desc=f'Group {group}'):
+            pass
 
 .. code:: python
 
-    from progiter import ProgressManager
+    from progiter import ProgIter
 
-    with ProgressManager(backend='none', measure=True) as pm:
-        prog = pm.progiter(range(3))
-        assert list(prog) == [0, 1, 2]
+    prog = ProgIter(range(3), mode='silent')
+    assert list(prog) == [0, 1, 2]
     assert prog.n == 3 and prog.status == 'completed'
 
 All measuring backends share the same counting and lifecycle. Use
-``enabled=False`` or ``backend='none'`` without measure=True for disabled,
-non-measuring pass-through. For optional Rich output, install Rich and use
-``backend='rich'``. Use ``backend='progiter'`` to force the synchronous plain
-backend regardless of optional packages.
+``mode='silent'`` to keep measurements without output, or ``enabled=False``
+for non-measuring pass-through. For optional Rich output, install Rich and
+use ``ProgressManager(mode='rich')``. Explicit ``mode='auto'`` selects the
+plain terminal or log renderer. Historical backend options remain supported.
 
 Async and executor integration
 ------------------------------
 
-Wrap async sources using ``async for`` and ``async with ProgIter(source)``.
-For executor-based work, let the consuming thread own progress rather than
-sharing a progress object with workers:
+Wrap async sources using ``async for item in ProgIter(source)``. For ordinary
+mapping, compose with standard Python operations, e.g.
+``ProgIter(map(fn, items), total=len(items))`` or wrap an existing executor's
+result iterator. No specialized progress mapping API is needed for that.
+For bounded parallel execution, configure a mapper once:
 
 .. code:: python
 
-    from progiter import ProgressManager
+    from progiter.concurrent import ProgressMapper
 
-    with ProgressManager(mode='log') as pm:
-        values = list(pm.map(abs, [-1, -2, 3], max_workers=2, desc='Compute'))
+    mapper = ProgressMapper(max_workers=2, desc='Compute', mode='log')
+    values = list(mapper.map(abs, [-1, -2, 3]))
     assert values == [1, 2, 3]
 
-``pm.map`` counts successful observed future results, limits outstanding
-work with ``max_pending``, and returns input-ordered results by default.
-Use ``executor='process'`` for spawned process workers or pass an existing
-executor. Close a partially consumed map iterator using ``contextlib.closing``
-to release its owned pool. See the installed guide for ownership, failure,
-and cancellation details. ``pm.write`` routes informational messages through
-the manager's presentation policy.
+The mapper counts successful observed future results, limits outstanding
+work with ``max_pending``, and returns input-ordered results and errors.
+It accepts multiple iterables; ``map_unordered`` is available for completion
+order. Use ``executor='process'`` for spawned process workers or supply an
+existing executor. An existing progress manager is optional. Close a partially
+consumed map iterator to release its owned pool. See the installed guide for
+ownership and cancellation details. The earlier ``pm.map`` remains compatible.
+``pm.write`` routes informational messages through the manager's policy.
+
+Manual thread reporting and stream transfers
+--------------------------------------------
+
+For existing threaded workers that report partial work, create an owner-drained
+counter with ``prog.collect_updates()``. Workers call ``updates.update(n)``;
+the owner drains pending increments with ``updates.drain()``. The counter
+context seals and drains on exit. Use the surrounding task context to finalize
+progress, and join producers before closing the counter. No background thread
+or worker-side rendering is needed.
+
+For I/O, count actual returned reads and writes with ``prog.wrap_stream(file)``.
+Binary streams count bytes and text streams count characters. The adapter
+borrows the file; the caller retains responsibility for closing it. Both
+adapters are described in the installed guide.
+
+For many short child tasks, ``mode='log', log_compact=True`` omits initial
+text start records while preserving terminal outcomes and structured events.
+Keep normal start announcements for long-running top-level tasks.
 
 Structured progress for programs and agents
 -------------------------------------------
@@ -123,8 +147,9 @@ Structured progress for programs and agents
 
     from progiter import ProgIter
 
-    with ProgIter(total=3, desc='Compute', mode='jsonl') as prog:
-        prog.update(3)
+    prog = ProgIter(total=3, desc='Compute', mode='jsonl')
+    prog.update(3)
+    prog.close()
     stats = prog.snapshot()
     assert stats.completed == 3 and stats.status == 'completed'
 
@@ -146,7 +171,7 @@ The installed guide covers the API, lifecycle, output modes, environment
 configuration, and compatibility aliases. The same guide is available in the
 `source tree <https://github.com/Erotemic/progiter/blob/main/progiter/quickstart.rst>`_
 and `online documentation <https://progiter.readthedocs.io/en/latest/>`_.
-Use ``help(ProgIter)`` and ``help(ProgressManager.progiter)`` for signatures.
+Use ``help(ProgIter)`` and ``help(ProgressManager.__call__)`` for signatures.
 The examples are tested. ProgIter supports familiar tqdm-style calls, but is
 not a complete implementation of tqdm. See the guide for limitations.
 

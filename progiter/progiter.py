@@ -81,8 +81,9 @@ import os
 import time
 import collections
 from types import TracebackType
-from typing import Any, AsyncIterable, AsyncIterator, Callable, Generic, Iterable, Iterator, Literal, Mapping, NamedTuple, Type, TypeVar, cast
+from typing import Any, AsyncIterable, AsyncIterator, Callable, Generic, IO, Iterable, Iterator, Literal, Mapping, NamedTuple, Type, TypeVar, cast
 
+from progiter._manual import ProgressUpdates, ProgressStream, _S
 from progiter._log import LogPolicy, globally_disabled, requested_mode, resolve_mode
 from progiter._events import (ProgressSnapshot, ProgressEvent, ProgressStatus,
                              EventKind, MetadataValue, finite, freeze_metadata,
@@ -446,6 +447,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
                  timer: Callable[[], float] | None = None, *, mode: str | None = None,
                  min_interval: float | None = None, max_interval: float | None = None,
                  max_probe_items: int | None = None,
+                 log_compact: bool = False,
                  event_sink: Callable[[ProgressEvent], Any] | None = None,
                  task_id: str | None = None, parent: ProgIter[Any] | None = None,
                  unit: str = 'item', metadata: Mapping[str, MetadataValue] | None = None,
@@ -553,9 +555,11 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
                 if True show total time.
 
             mode (str | None):
-                Output mode: legacy, terminal, log, jsonl, or auto. Omitted uses
+                Output mode: legacy, terminal, log, jsonl, silent, or auto. Omitted uses
                 PROGITER_MODE if set, otherwise the historical legacy format.
                 Auto chooses log for non-TTY streams. Log and JSONL are append-only.
+                Silent measures without output; use ProgressManager(mode='rich')
+                for the optional Rich presentation.
 
             min_interval (float | None):
                 Minimum automatic log/JSONL emission interval in seconds (default 10).
@@ -565,6 +569,11 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
                 Desired maximum log/JSONL interval at observation opportunities
                 (default 60, or min_interval if larger). Overrides
                 PROGITER_MAX_INTERVAL. No background refresh is implied.
+
+            log_compact (bool):
+                In text log mode, omit the initial start record. The first
+                scheduled progress record or terminal outcome remains visible.
+                JSONL and event callbacks retain their normal lifecycle records.
 
             event_sink (Callable[[ProgressEvent], Any] | None):
                 Optional synchronous consumer of emitted lifecycle events. Works
@@ -648,7 +657,11 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             stream = sys.stdout
 
         self.mode = resolve_mode(requested_mode(mode), stream)
-        self._log_policy = (LogPolicy(min_interval, max_interval)
+        if self.mode == 'rich':
+            raise ValueError("mode='rich' requires ProgressManager(mode='rich')")
+        if self.mode == 'silent':
+            clearline = False
+        self._log_policy = (LogPolicy(min_interval, max_interval, compact=log_compact and self.mode == 'log')
                             if self.mode in {'log', 'jsonl'} else None)
         if self._log_policy is not None:
             clearline = False
@@ -798,6 +811,24 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
     def status(self) -> ProgressStatus:
         """Observed task outcome; disabled iteration does not track lifecycle."""
         return self._status
+
+    def collect_updates(self) -> ProgressUpdates:
+        """Create an owner-drained, thread-safe counter for this manual run.
+
+        Workers call the counter's update(); the owner calls drain() and
+        closes it before closing or resetting the task. Prefer pm.map() for
+        independent futures. This does not make ProgIter itself thread-safe.
+        """
+        return ProgressUpdates(self)
+
+    def wrap_stream(self, stream: IO[_S]) -> ProgressStream[_S]:
+        """Count successful returned reads/writes on a borrowed stream.
+
+        Set total and unit on this manual task (bytes for binary streams,
+        characters for text). Use a task context for outcomes and manage the
+        underlying stream separately. The adapter does not own the file.
+        """
+        return ProgressStream(self, stream)
 
     def set_extra(self, extra: str | Callable[[], Any]) -> None:
         """
@@ -1563,7 +1594,8 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             safe message
              100.00% 3/3...
         """
-        if self.enabled and self._log_policy is None and not self._cursor_at_newline:
+        if (self.enabled and self.mode != 'silent' and self._log_policy is None
+                and not self._cursor_at_newline):
             self._write(AT_END)
             self._prev_msg_len = 0
             self._cursor_at_newline = True
@@ -1617,6 +1649,8 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
 
     def _render_message(self) -> None:
         """Render the current sample using the selected output policy."""
+        if self.mode == 'silent':
+            return
         if self._log_policy is not None:
             self._log_policy.emit(self, self._snapshot())
             return
@@ -1633,6 +1667,8 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
 
     def _tryflush(self) -> None:
         """ flush to the internal stream """
+        if self.mode == 'silent':
+            return
         try:
             # flush sometimes causes issues in IPython notebooks
             self.stream.flush()

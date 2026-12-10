@@ -89,6 +89,40 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   repeated nesting of the same manager no longer closes its outer scope.
   See `docs/planning/progiter_3_composition.md` for ownership and limitations.
 
+### Added
+* `ProgIter.collect_updates()` creates a thread-safe pending
+  counter for manual tasks. Only the owner drains into the shared engine;
+  callbacks and rendering remain owner-side. A counter seals on close or
+  delivery failure and cannot update a reset or terminated run.
+* `ProgIter.wrap_stream(file)` counts returned read/write transfers on a
+  borrowed binary or text stream, including short and nonblocking I/O.
+  File lifetime remains the caller's responsibility.
+* Opt-in `log_compact=True` suppresses only the initial text log record for
+  short tasks, reducing high-fan-out output without hiding started-task
+  outcomes or changing event/JSONL delivery. See
+  `docs/planning/progiter_3_manual_adapters.md` for contracts and benchmarks.
+
+### Added
+* `progiter.concurrent.ProgressMapper` configures execution and progress once,
+  then accepts only the function and one or more input iterables in `map()`
+  or `map_unordered()`. Ordered mapping delivers worker/source exceptions in
+  input order; the legacy `ProgressManager.map()` retains its old signature
+  and fail-on-observation semantics. Both share the bounded executor engine.
+* `mode='silent'` for standalone and managed progress; `ProgressManager(mode='rich')`
+  selects optional Rich. Existing backend arguments remain supported. The old
+  default presentation remains unchanged. Rich and null task `mode` values
+  now identify their actual presentation.
+
+### Changed
+* Prefer context-free iteration, manual close, `pm(...)`, and standard Python
+  iterator composition in documentation. Implicit Rich display cycles no longer
+  accumulate finished rows from previous cycles. Manager defaults for desc and
+  total are merged before constructing tasks rather than passing duplicate
+  keywords. Silent tasks do not interrupt a visible plain task.
+* Usability corpus v4 adds held-out composition cases, a minimal example
+  condition, and descriptive syntax metrics. See
+  `docs/planning/progiter_3_api_consolidation.md` for decisions and limitations.
+
 ## [Version: 2.1.0] - 
 
 ### Added

@@ -90,12 +90,10 @@ improvement is claimed for M7.
 
 ## Remaining work
 
-Keep ownership explicit. Before adding opt-in synchronized manual updates,
-choose a contract for multiple producers, snapshots, lifecycle, and renderer
-serialization. Prefer owner-side aggregation (or an explicitly synchronized
-manual mode) to locking the ordinary iterator. Test general threaded manual
-updates, independent concurrent manager scopes, and logging integration with
-real consumers. Also investigate file/stream wrappers, high-fan-out output
-coalescing, and terminal improvements in later milestones. Static type-checker
-and live-model validation are still outstanding. No new mandatory dependencies
-or version change.
+The follow-through is implemented in `progiter_3_manual_adapters.md`:
+owner-drained synchronized producer counters, borrowed stream transfers, and
+opt-in compact text logs. General cross-thread mutation of the task itself
+remains unsupported. Independent overlapping manager scopes, arbitrary logging
+interception, background heartbeats and cross-task aggregate summaries remain
+possible later work. Static type-checker and live-model validation are still
+outstanding. No new mandatory dependencies or version change.

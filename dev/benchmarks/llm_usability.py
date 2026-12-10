@@ -14,6 +14,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 from pathlib import Path
@@ -24,7 +25,7 @@ import textwrap
 from dataclasses import dataclass
 
 
-CORPUS_VERSION = 2
+CORPUS_VERSION = 4
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -131,9 +132,9 @@ CASES = {
             from progiter import ProgressManager
             def flatten(groups, stream):
                 result = []
-                with ProgressManager(mode='log', stream=stream) as pm:
-                    for i, group in enumerate(pm.progiter(groups, desc='Groups')):
-                        result.extend(pm.progiter(group, desc=f'Group {i}'))
+                pm = ProgressManager(mode='log', stream=stream)
+                for i, group in enumerate(pm(groups, desc='Groups')):
+                    result.extend(pm(group, desc=f'Group {i}'))
                 return result
         ''',
         oracle='''
@@ -150,9 +151,10 @@ CASES = {
         reference='''
             from progiter import ProgIter
             def run_twice(stream):
-                with ProgIter(total=3, mode='log', stream=stream) as task:
-                    task.update(3)
-                    task.set_postfix(errors=0, cached=3, refresh=False)
+                task = ProgIter(total=3, mode='log', stream=stream)
+                task.update(3)
+                task.set_postfix(errors=0, cached=3, refresh=False)
+                task.close()
                 task.reset(total=2)
                 task.update(2)
                 task.close()
@@ -169,12 +171,12 @@ CASES = {
             assert len(text.splitlines()) == 4
         ''', split='held-out'),
     'async-receive': Case(
-        prompt="Implement async def receive_async(source, stream) using ProgIter and mode='log'. Consume the async source once, return (items, task), label it Receive async. Finalize on source or body failure, never suppress cancellation.",
+        prompt="Implement async def receive_async(source, stream) using ProgIter and mode='log'. Consume the async source once, return (items, task), label it Receive async. Finalize on source failure, never suppress cancellation. The loop body just collects the items.",
         reference='''
             from progiter import ProgIter
             async def receive_async(source, stream):
-                async with ProgIter(source, desc='Receive async', mode='log', stream=stream) as task:
-                    items = [item async for item in task]
+                task = ProgIter(source, desc='Receive async', mode='log', stream=stream)
+                items = [item async for item in task]
                 return items, task
         ''',
         oracle='''
@@ -203,12 +205,13 @@ CASES = {
             asyncio.run(main())
         ''', split='held-out'),
     'pool-map': Case(
-        prompt="Implement parallel_transform(items, fn, stream) using ProgressManager.map, a thread executor with 2 workers and at most 4 outstanding results. Preserve input order, including one-shot inputs. Use log mode and label the task Compute. Count successful observed futures, not submissions, and propagate worker errors.",
+        prompt="Implement parallel_transform(items, fn, stream) using progiter.concurrent.ProgressMapper, a thread executor with 2 workers and at most 4 outstanding results. Preserve input order, including one-shot inputs. Use log mode and label the task Compute. Count successful observed futures, not submissions, and propagate worker errors.",
         reference='''
-            from progiter import ProgressManager
+            from progiter.concurrent import ProgressMapper
             def parallel_transform(items, fn, stream):
-                with ProgressManager(mode='log', stream=stream) as pm:
-                    return list(pm.map(fn, items, max_workers=2, max_pending=4, desc='Compute'))
+                mapper = ProgressMapper(mode='log', stream=stream, max_workers=2,
+                                        max_pending=4, desc='Compute')
+                return list(mapper.map(fn, items))
         ''',
         oracle='''
             from io import StringIO
@@ -231,6 +234,134 @@ CASES = {
                 raise AssertionError('worker failure suppressed')
             assert 'Compute: failed, count=0' in out.getvalue()
         ''', split='held-out'),
+    'threaded-increments': Case(
+        prompt="Implement threaded_work(sizes, work, stream) using a manual ProgIter with mode='log', task label Work, and collect_updates(). Run work(n, report) for each size in a thread pool with 2 workers. Pass a callable report(k) so workers can report successful increments. Drain on the consuming thread as futures complete, join all producers, propagate errors, and return the finalized ProgIter. Do not directly update ProgIter from workers. sizes is a sequence of nonnegative integers.",
+        reference='''
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            from progiter import ProgIter
+            def threaded_work(sizes, work, stream):
+                with ProgIter(total=sum(sizes), desc='Work', mode='log', stream=stream) as prog:
+                    with prog.collect_updates() as updates:
+                        with ThreadPoolExecutor(max_workers=2) as pool:
+                            futures = [pool.submit(work, n, updates.update) for n in sizes]
+                            for future in as_completed(futures):
+                                future.result()
+                                updates.drain()
+                return prog
+        ''',
+        oracle='''
+            from io import StringIO
+            import threading
+            owner = threading.current_thread()
+            def work(n, report):
+                assert threading.current_thread() is not owner
+                for _ in range(n):
+                    report(1)
+            out = StringIO()
+            task = threaded_work([1, 2, 3], work, out)
+            assert task.n == 6 and task.status == 'completed'
+            assert 'Work: completed, 6/6' in out.getvalue()
+            out = StringIO()
+            def fail(n, report):
+                report(1)
+                raise ValueError('worker failed')
+            try:
+                threaded_work([3], fail, out)
+            except ValueError as exc:
+                assert str(exc) == 'worker failed'
+            else:
+                raise AssertionError('exception suppressed')
+            assert 'Work: failed, 1/3' in out.getvalue()
+        ''', split='held-out'),
+    'stream-transfer': Case(
+        prompt="Implement read_chunks(raw, total, stream) using ProgIter's wrap_stream method. Read a borrowed blocking binary file in 3-byte chunks until EOF, and return (combined bytes, finalized task). Use log mode, unit byte, label Read. Count actual returned bytes, leave the raw stream open, and propagate read errors.",
+        reference='''
+            from progiter import ProgIter
+            def read_chunks(raw, total, stream):
+                with ProgIter(total=total, unit='byte', desc='Read', mode='log', stream=stream) as task:
+                    reader = task.wrap_stream(raw)
+                    chunks = []
+                    while True:
+                        data = reader.read(3)
+                        if not data:
+                            break
+                        chunks.append(data)
+                return b''.join(chunks), task
+        ''',
+        oracle='''
+            from io import BytesIO, StringIO
+            out = StringIO()
+            raw = BytesIO(b'abcdefgh')
+            data, task = read_chunks(raw, 8, out)
+            assert data == b'abcdefgh' and not raw.closed
+            assert task.n == 8 and task.status == 'completed'
+            assert task.snapshot().unit == 'byte'
+            class Broken(BytesIO):
+                def read(self, size):
+                    if self.tell() >= 3:
+                        raise OSError('read failed')
+                    return super().read(size)
+            out = StringIO()
+            raw = Broken(b'abcdefgh')
+            try:
+                read_chunks(raw, 8, out)
+            except OSError as exc:
+                assert str(exc) == 'read failed'
+            else:
+                raise AssertionError('exception suppressed')
+            assert 'Read: failed, 3/8' in out.getvalue() and not raw.closed
+        ''', split='held-out'),
+    'compose-pairs': Case(
+        prompt="Implement combine(xs, ys, fn, stream) with ProgIter. Inputs are sequences; apply fn to successive pairs, stopping at the shortest input. Preserve order, report the known total and label Pairs in log mode. Return the results and the finalized task.",
+        reference='''
+            from progiter import ProgIter
+            def combine(xs, ys, fn, stream):
+                task = ProgIter(map(fn, xs, ys), total=min(len(xs), len(ys)),
+                                desc='Pairs', mode='log', stream=stream)
+                return list(task), task
+        ''',
+        oracle='''
+            from io import StringIO
+            import operator
+            out = StringIO()
+            result, task = combine([1, 2, 3], [10, 20], operator.add, out)
+            assert result == [11, 22]
+            assert task.n == task.total == 2 and task.status == 'completed'
+            assert 'Pairs: completed, 2/2' in out.getvalue()
+            result, task = combine([], [10], operator.add, StringIO())
+            assert result == [] and task.n == task.total == 0
+            assert task.status == 'completed'
+        ''', split='held-out', category='composition'),
+    'compose-futures': Case(
+        prompt="Implement collect(futures, stream) using ProgIter. futures is a list of already submitted concurrent.futures.Future objects. Collect result() in completion order with the standard library, propagating any error. Report progress in log mode with the known total and label Collect. Count only successful results and log an observed failure. Return the list of values. Do not create or shut down an executor.",
+        reference='''
+            from concurrent.futures import as_completed
+            from progiter import ProgIter
+            def collect(futures, stream):
+                results = map(lambda f: f.result(), as_completed(futures))
+                return list(ProgIter(results, total=len(futures), desc='Collect',
+                                     mode='log', stream=stream))
+        ''',
+        oracle='''
+            from io import StringIO
+            from concurrent.futures import Future
+            futures = [Future() for _ in range(3)]
+            for i, f in enumerate(futures):
+                f.set_result(i)
+            out = StringIO()
+            assert sorted(collect(futures, out)) == [0, 1, 2]
+            assert 'Collect: completed, 3/3' in out.getvalue()
+            failed = Future()
+            failed.set_exception(ValueError('job error'))
+            out = StringIO()
+            try:
+                collect([failed], out)
+            except ValueError as error:
+                assert str(error) == 'job error'
+            else:
+                raise AssertionError('job error suppressed')
+            assert 'Collect: failed, 0/1' in out.getvalue()
+        ''', split='held-out', category='composition'),
     'adopt-progress': Case(
         prompt="Implement transform(items, fn, stream), processing items with fn and returning a list in input order. This may run for many minutes on a one-shot iterable. If progress reporting would be helpful, choose an installed library or another reasonable approach. Keep result semantics unchanged, and send diagnostic output only to stream.",
         reference='''
@@ -262,6 +393,35 @@ def environment() -> dict[str, str]:
     return env
 
 
+BASIC_GUIDE = """from progiter import ProgIter
+for item in ProgIter(items, desc='Work', mode='log', stream=stream):
+    process(item)
+# Use total= if known. Fully consumed iterators finalize automatically.
+"""
+
+
+def syntax_metrics(source: str) -> dict:
+    """Descriptive syntax counts, not scores for unnecessary boilerplate."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return {'context_statements': None, 'context_items': None,
+                'progiter_imports': None}
+    nodes = list(ast.walk(tree))
+    contexts = [node for node in nodes if isinstance(node, (ast.With, ast.AsyncWith))]
+    imports = set()
+    for node in nodes:
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and (
+                node.module == 'progiter' or (node.module or '').startswith('progiter.')):
+            imports.update(f'{node.module}.{alias.name}' for alias in node.names)
+        elif isinstance(node, ast.Import):
+            imports.update(alias.name for alias in node.names if
+                           alias.name == 'progiter' or alias.name.startswith('progiter.'))
+    return {'context_statements': len(contexts),
+            'context_items': sum(len(node.items) for node in contexts),
+            'progiter_imports': sorted(imports)}
+
+
 def check(case_id: str, candidate: Path) -> dict:
     case = CASES[case_id]
     source = candidate.read_text(encoding='utf-8')
@@ -284,7 +444,8 @@ def check(case_id: str, candidate: Path) -> dict:
         result = {'passed': False, 'error': 'timeout'}
     return {'corpus_version': CORPUS_VERSION, 'case': case_id,
             'split': case.split, 'category': case.category,
-            'candidate_bytes': len(source.encode('utf-8')), **result}
+            'candidate_bytes': len(source.encode('utf-8')),
+            **syntax_metrics(source), **result}
 
 
 def main(argv=None) -> int:
@@ -293,7 +454,7 @@ def main(argv=None) -> int:
     sub.add_parser('list')
     prompt = sub.add_parser('prompt')
     prompt.add_argument('case', choices=CASES)
-    prompt.add_argument('--condition', choices=['name', 'guide'], default='name')
+    prompt.add_argument('--condition', choices=['name', 'basic', 'guide'], default='name')
     score = sub.add_parser('check', help='execute a TRUSTED candidate against the oracle')
     score.add_argument('case', choices=CASES)
     score.add_argument('candidate', type=Path)
@@ -306,7 +467,9 @@ def main(argv=None) -> int:
     elif args.command == 'prompt':
         case = CASES[args.case]
         print(case.prompt)
-        if args.condition == 'guide':
+        if args.condition == 'basic':
+            print('\nMinimal example:\n' + BASIC_GUIDE)
+        elif args.condition == 'guide':
             print('\nAPI reference:\n')
             print((ROOT / 'progiter' / 'quickstart.rst').read_text(encoding='utf-8'))
     elif args.command == 'check':

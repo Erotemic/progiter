@@ -2,9 +2,11 @@
 
 Run: python -m mypy dev/devcheck/progiter_types.py
 """
-from typing import assert_type, AsyncIterator, Iterator
-from progiter import ProgIter, ProgressManager, ProgressSnapshot, ProgressEvent
+from io import BytesIO
+from typing import assert_type, AsyncIterator, Generator, Iterator
+from progiter import ProgIter, ProgressManager, ProgressSnapshot, ProgressEvent, ProgressUpdates, ProgressStream
 from progiter.manager import ManagedProgIter
+from progiter.concurrent import ProgressMapper
 
 
 def consumer() -> None:
@@ -48,3 +50,24 @@ async def async_consumer() -> None:
                 assert_type(item, int)
     with ProgressManager(backend='none', measure=True) as pm:
         assert_type(pm.map(str, [1, 2]), Iterator[str])
+
+
+def manual_adapters() -> None:
+    with ProgIter[object](total=3) as task:
+        with task.collect_updates() as updates:
+            assert_type(updates, ProgressUpdates)
+            updates.update(1)
+            assert_type(updates.drain(), int)
+        with BytesIO(b'ab') as raw:
+            stream = task.wrap_stream(raw)
+            assert_type(stream, ProgressStream[bytes])
+            assert_type(stream.read(), bytes | None)
+
+
+def mapper_consumer() -> None:
+    mapper = ProgressMapper(mode='silent')
+    assert_type(mapper.map(str, [1, 2]), Generator[str, None, None])
+    def combine(a: int, b: int) -> int:
+        return a + b
+    assert_type(mapper.map(combine, [1], [2]), Generator[int, None, None])
+    assert_type(mapper.map_unordered(combine, [1], [2]), Generator[int, None, None])

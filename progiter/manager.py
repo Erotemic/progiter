@@ -308,7 +308,7 @@ class ManagedProgIter(ProgIter[_T]):
             super()._scheduled_display()
 
     def update_info(self, text: Any) -> None:
-        if self.enabled and text is not None:
+        if self.enabled and self.mode != 'silent' and text is not None:
             self.info_text = text
             if self.mode == 'jsonl':
                 task_id, run_id = self._event_identity()
@@ -341,9 +341,9 @@ class ManagedProgIter(ProgIter[_T]):
 
     def _render_message(self) -> None:
         manager = self.manager
-        if manager is not None:
+        if manager is not None and self.mode != 'silent':
             for other in manager.prog_iters:
-                if other is not self and other.stream is self.stream:
+                if other is not self and other.stream is self.stream and other.mode != 'silent':
                     other.ensure_newline()
         super()._render_message()
 
@@ -373,7 +373,7 @@ class RichProgIter(ManagedProgIter[_T]):
                  refresh_policy: str = 'auto', _self_managed: bool = False,
                  **kwargs: Any) -> None:
         # Retain the historical positional argument order of this adapter.
-        if kwargs.pop('mode', None) not in {None, 'legacy'}:
+        if kwargs.pop('mode', None) not in {None, 'legacy', 'rich'}:
             raise ValueError("Rich tasks do not support mode; choose a plain manager")
         if manager is None:
             manager = _RichProgIterManager(stream=kwargs.get('file', stream))
@@ -389,6 +389,7 @@ class RichProgIter(ManagedProgIter[_T]):
             rel_adjust_limit=rel_adjust_limit, transient=transient, manager=manager,
             spinner=spinner, unknown_total_policy=unknown_total_policy,
             refresh_policy=refresh_policy, mode='legacy', **kwargs)
+        self.mode = 'rich'
 
     @property
     def _completed(self) -> int:
@@ -502,7 +503,11 @@ class BaseProgIterManager:
                  desc: str | None = None, transient: bool = False,
                  spinner: bool = False, verbose: int | Literal['auto'] | None = 'auto',
                  **kw: Any) -> ManagedProgIter[_T]:
-        """Alias for progiter(); create a managed iterable or manual task."""
+        """Create a managed task. Prefer the iterable as the only positional argument.
+
+        Fully consumed iterable tasks need no manager scope. Pass total= and
+        desc= by keyword, as for ProgIter. Historical positional order is kept.
+        """
         return getattr(self, 'progiter')(iterable, total, desc, transient, spinner, verbose, **kw)
 
     def start(self: _M) -> _M:
@@ -582,6 +587,7 @@ class _RichProgIterManager(BaseProgIterManager):
         self._stacked = False
         self._explicit_active = False
         self._stopping = False
+        self._needs_new_display = False
 
         self.default_progkw = dict({
             'verbose': kwargs.pop('verbose', None),
@@ -599,15 +605,20 @@ class _RichProgIterManager(BaseProgIterManager):
     def _ensure_attached(self) -> None:
         if not self._active:
             current = _get_current_rich_manager()
-            if (self.rich_progress is None or
+            if (self._needs_new_display or self.rich_progress is None or
                     (current is not None and current.rich_progress is not self.rich_progress) or
                     (current is None and not self._is_main_manager)):
                 self.setup_rich()
+                self._needs_new_display = False
 
     def progiter(self, iterable: Iterable[Any] | AsyncIterable[Any] | None = None, total: int | None = None,
                  desc: Any | None = None, transient: bool = False,
                  spinner: bool = False, verbose: Any = 'auto', **kw: Any) -> Any:
         progkw = _normalize_progkw(self.default_progkw, verbose, kw)
+        default_total = progkw.pop('total', None)
+        default_desc = progkw.pop('desc', None)
+        total = default_total if total is None else total
+        desc = default_desc if desc is None else desc
         if not self.enabled:
             progkw['enabled'] = False
         return RichProgIter(
@@ -722,6 +733,7 @@ class _RichProgIterManager(BaseProgIterManager):
                 _pop_current_rich_manager(self)
                 self._stacked = False
             self._active = False
+            self._needs_new_display = True
 
     def stop(self, **kw: Any) -> None:
         self._stopping = True
@@ -761,11 +773,15 @@ class _ProgIterManager(BaseProgIterManager):
                  desc: Any | None = None, transient: bool = False,
                  spinner: bool = False, verbose: Any = 'auto', **kw: Any) -> Any:
         progkw = _normalize_progkw(self.default_progkw, verbose, kw)
+        default_total = progkw.pop('total', None)
+        default_desc = progkw.pop('desc', None)
+        total = default_total if total is None else total
+        desc = default_desc if desc is None else desc
         prog = ManagedProgIter(iterable, total=total, desc=desc, transient=transient,
                                spinner=spinner, **progkw)
-        if prog.enabled:
+        if prog.enabled and prog.mode != 'silent':
             for other in self.prog_iters:
-                if other.stream is prog.stream:
+                if other.stream is prog.stream and other.mode != 'silent':
                     other.ensure_newline()
                     other.clearline = False
         prog._set_manager(self)
@@ -777,10 +793,13 @@ class _ProgIterManager(BaseProgIterManager):
     def update_info(self, text: Any) -> None:
         if self.enabled:
             self.prog_iters = [p for p in self.prog_iters if not p.finished]
-            if len(self.prog_iters) == 0:
+            visible = [p for p in self.prog_iters if p.mode != 'silent']
+            if not visible:
                 stream = self.default_progkw.get('file', self.default_progkw.get('stream'))
                 actual_stream = sys.stdout if stream is None else stream
                 mode = resolve_mode(requested_mode(self.default_progkw.get('mode')), actual_stream)
+                if mode == 'silent':
+                    return None
                 if mode == 'jsonl':
                     write_json_record(actual_stream, dict(schema_version=SCHEMA_VERSION,
                                                           event='info', task_id=None,
@@ -794,7 +813,7 @@ class _ProgIterManager(BaseProgIterManager):
                 else:
                     print(f'+ --- Info --- +\n{text}\n+ ------------ +', file=stream)
             else:
-                self.prog_iters[0].update_info(text)
+                visible[0].update_info(text)
         return None
 
 
@@ -806,8 +825,8 @@ class ProgressManager(BaseProgIterManager):
 
     ``mode='log'`` selects the plain backend with append-only records;
     ``mode='auto'`` selects terminal or log presentation per task's stream.
-    These options are available with backend='auto' or 'progiter'. An
-    explicit Rich or silent backend retains its own presentation. With no
+    ``mode='rich'`` selects optional Rich; ``mode='silent'`` measures
+    without output. An explicit compatible backend selector is still accepted. With no
     mode and no PROGITER_MODE environment setting, historical automatic
     backend selection is unchanged. Additional keyword arguments become
     task defaults (e.g. min_interval=10, max_interval=60 for log mode).
@@ -964,12 +983,14 @@ class ProgressManager(BaseProgIterManager):
     auto_policy: str
 
 
-    def __init__(self, backend: str = 'auto', **kwargs: Any) -> None:
+    def __init__(self, backend: str = 'auto', *, mode: str | None = None,
+                 **kwargs: Any) -> None:
         """Choose auto, progiter, rich, or none; other options are task defaults.
 
-        mode='log', 'jsonl', or 'auto' selects the plain backend when backend='auto'.
-        measure=True is only for backend='none' and retains measurement without
-        output. enabled=False disables measurement. auto_policy controls legacy
+        Prefer mode='auto', 'terminal', 'log', 'jsonl', 'legacy', 'silent',
+        or 'rich'. Silent measures without output; enabled=False disables
+        measurement. backend and measure retain their legacy meaning.
+        auto_policy controls legacy
         automatic selection (auto, rich, progiter, tty, notebook). Rich is optional.
         """
         LIVE_PROGRESS_MANAGERS[id(self)] = self
@@ -979,17 +1000,33 @@ class ProgressManager(BaseProgIterManager):
             kwargs['enabled'] = False
         stream = kwargs.get('file', kwargs.get('stream'))
         requested_backend = backend
-        # Explicit Rich/none backends retain their presentation contract.
-        # A mode on the automatic backend deliberately selects plain ProgIter.
-        mode = kwargs.get('mode')
-        if backend in {'auto', 'progiter'}:
-            mode = requested_mode(mode)
+        # A single selector for new code, with historical backend selection
+        # retained when no mode is supplied. Explicit legacy backends take
+        # precedence over the environment for incompatible presentation modes.
+        explicit_mode = mode
+        mode = (requested_mode(explicit_mode) if backend in {'auto', 'progiter'}
+                or explicit_mode is not None else None)
+        if mode == 'rich':
+            if backend not in {'auto', 'rich'}:
+                if backend == 'progiter' and explicit_mode is None:
+                    kwargs['mode'] = 'legacy'
+                else:
+                    raise ValueError("mode='rich' conflicts with the requested backend")
+            else:
+                backend = 'rich'
+                kwargs.pop('mode', None)
+        elif mode == 'silent' and backend in {'auto', 'none'}:
+            if 'measure' in kwargs and not kwargs['measure']:
+                raise ValueError("mode='silent' requires measurement; use enabled=False to disable")
+            backend = 'none'
+            kwargs['measure'] = True
+            kwargs.pop('mode', None)
+        elif backend in {'auto', 'progiter'}:
             if mode is not None:
                 kwargs['mode'] = mode
-                if backend == 'auto':
-                    backend = 'progiter'
+                backend = 'progiter'
         elif mode is not None:
-            raise ValueError("mode is supported with backend='auto' or 'progiter'")
+            raise ValueError("mode conflicts with the requested Rich or none backend")
 
         # TODO: check if we are being tee-d and use progiter instead if we are.
         # Historical note: backend='auto' now has auto_policy='tty' for callers
@@ -1038,7 +1075,12 @@ class ProgressManager(BaseProgIterManager):
             max_pending: int = 32, ordered: bool = True,
             poll_interval: float | None = 1.0,
             **progress_kw: Any) -> Iterator[_R]:
-        """Run work in an executor and count successful observed results.
+        """Compatibility API: run work in an executor and count observed results.
+
+        New code should compose ProgIter with standard Python iterators, or
+        use progiter.concurrent.ProgressMapper for bounded parallel mapping.
+        This method retains the historical single-source fail-on-observation
+        contract; the configured mapper has input-ordered exception delivery.
 
         Results are ordered by input unless ordered=False. At most max_pending
         submitted results are unconsumed (including buffered completions).
@@ -1093,6 +1135,9 @@ class ProgressManager(BaseProgIterManager):
         # arbitrary text into an active structured stream.
         tasks = [p for p in backend.prog_iters if p.stream is stream and not p.finished]
         modes = {p.mode for p in tasks}
+        if mode == 'silent':
+            return
+        modes.discard('silent')
         if 'jsonl' in modes or mode == 'jsonl':
             if modes - {'jsonl'}:
                 raise ValueError('Cannot write to a mixed JSONL and text progress stream')
@@ -1172,6 +1217,10 @@ class _NullProgIterManager(BaseProgIterManager):
                  desc: Any | None = None, transient: bool = False,
                  spinner: bool = False, verbose: Any = 'auto', **kw: Any) -> Any:
         progkw = _normalize_progkw(self.default_progkw, verbose, kw)
+        default_total = progkw.pop('total', None)
+        default_desc = progkw.pop('desc', None)
+        total = default_total if total is None else total
+        desc = default_desc if desc is None else desc
         progkw['enabled'] = self.measure and progkw.get('enabled', True)
         return _NullProgIter(
             iterable=iterable, total=total, desc=desc, transient=transient,
@@ -1190,7 +1239,7 @@ class _NullProgIter(ManagedProgIter[_T]):
     def __init__(self, *args: Any, enabled: bool = False, **kwargs: Any) -> None:
         # Silent measurement has no renderer regardless of environment.
         kwargs.pop('mode', None)
-        super().__init__(*args, enabled=enabled, mode='legacy', **kwargs)
+        super().__init__(*args, enabled=enabled, mode='silent', **kwargs)
 
     def _render_message(self) -> None:
         self._update_eta()
