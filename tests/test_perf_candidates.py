@@ -176,6 +176,43 @@ def test_benchmark_summary_paired():
     assert result['test']['ns_per_item']['median'] == 10
 
 
+
+@pytest.mark.parametrize('implementation, supports_adaptive, expected', [
+    ('CPython', True, True),
+    ('CPython', False, False),
+    ('PyPy', True, False),
+    ('PyPy', False, False),
+])
+def test_benchmark_bytecode_portability(monkeypatch, implementation,
+                                        supports_adaptive, expected):
+    from types import SimpleNamespace
+    module = load_dev('bench_perf')
+    calls = []
+    op = SimpleNamespace(offset=0, opname='RETURN_VALUE', argrepr='')
+
+    def get_instructions_with_adaptive(func, *, adaptive=False):
+        assert func is ProgIter._iterate
+        if implementation == 'PyPy' and adaptive:
+            raise AttributeError("'code' object has no attribute '_co_code_adaptive'")
+        calls.append(adaptive)
+        return iter([op])
+
+    def get_instructions_without_adaptive(func):
+        assert func is ProgIter._iterate
+        calls.append(False)
+        return iter([op])
+
+    get_instructions = (get_instructions_with_adaptive if supports_adaptive
+                        else get_instructions_without_adaptive)
+    monkeypatch.setattr(module, 'platform', SimpleNamespace(
+        python_implementation=lambda: implementation))
+    monkeypatch.setattr(module, 'dis', SimpleNamespace(
+        get_instructions=get_instructions))
+    assert module.bytecode(ProgIter) == [
+        {'offset': 0, 'op': 'RETURN_VALUE', 'arg': ''}]
+    assert calls == [expected]
+
+
 def test_benchmark_cli_smoke(tmp_path):
     import json
     path = tmp_path / 'perf.json'
@@ -191,6 +228,7 @@ def test_benchmark_cli_smoke(tmp_path):
     assert result.returncode == 0, (result.stdout, result.stderr)
     result = json.loads(path.read_text())
     assert result['schema_version'] == 1
+    assert result['bytecode']
     assert len(result['environment']['package_source_sha256']) == 64
     raw = result['matrix']['range/empty']['samples_ns_per_item']
     assert set(raw) == {'bare', 'progiter.default', 'candidate.private_slots.default'}

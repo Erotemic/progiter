@@ -290,8 +290,12 @@ def startup(checkout, repeat):
 
 
 def bytecode(cls):
-    params = inspect.signature(dis.get_instructions).parameters
-    kw = {'adaptive': True} if 'adaptive' in params else {}
+    # Adaptive bytecode is a CPython implementation detail. PyPy 3.11
+    # exposes the keyword but lacks the adaptive code array.
+    kw = {}
+    if (platform.python_implementation() == 'CPython' and
+            'adaptive' in inspect.signature(dis.get_instructions).parameters):
+        kw['adaptive'] = True
     return [{'offset': op.offset, 'op': op.opname, 'arg': op.argrepr}
             for op in dis.get_instructions(cls._iterate, **kw)]
 
