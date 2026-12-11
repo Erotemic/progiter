@@ -1,6 +1,6 @@
 # ProgIter: verified nonintrusive instrumentation
 
-Status: proposed research and engineering campaign, 2026-12-11.
+Status: revised proposed research and engineering campaign, 2026-12-11.
 Baseline: ProgIter 3.0 development snapshot `65bcaad3a372`; additive to the
 [release roadmap](roadmap.md) and the release-closure overlay. No proof or
 implementation qualification is implied by this document.
@@ -38,11 +38,28 @@ arbitrary program safe to run. A useless wrapper that does nothing may satisfy
 some NI clauses while failing FC. Conversely, correct output does not imply NI.
 
 **Lean 4 is the first-class specification, proof, and certificate environment.**
-Use its kernel as the primary proof authority. Explore multiple routes from
-production code to Lean, and optionally Nagini as an independent comparison.
-Do not require Lean, verification tooling, or a new runtime dependency for
-ordinary installation or execution. Keep the existing production engine and
-its performance unless a narrowly justified change improves the boundary.
+Use its kernel as the primary proof authority. Compare a Lean reference,
+Lean production-source checking, Nagini on Python, and Rust/Aeneas with
+operational cost semantics. Nagini is an independent verification experiment,
+not a replacement for the Lean proof standard.
+
+**Preserve the fast production implementations.** Do not refactor, slow down,
+or annotate shipped code merely to satisfy a verifier. Prefer development-only
+annotation overlays and deliberately simple reference implementations. A
+reference can be much slower than the production implementation; clarity,
+small trusted boundaries and ease of proving properties are its purpose.
+The reference is not a new supported runtime backend. No Lean, Java, Rust
+verification toolchain, or new runtime dependency for ordinary installation.
+Production changes, if later warranted by measured evidence, require separate
+maintainer approval and performance/compatibility qualification.
+
+Keep three deliverables distinct: (1) a checked negative contract for an
+identified reference or implementation; (2) evidence of correspondence to the
+fast implementation, from trace tests up to formal refinement; (3) an
+independently reproducible binding to the relevant shipped source/artifact.
+A useful result need not complete all three. An unverified correspondence
+reduces uncertainty only to the extent that it actually checks relevant
+behaviors; it does not turn a reference proof into a production guarantee.
 
 This is a finite experimental campaign alongside M12--M15, not a new mandatory
 3.0 release blocker unless the maintainer explicitly changes the release
@@ -52,7 +69,16 @@ decisions.
 
 ## 2. Scope, threat model, and authority
 
-### Initial target: NI-PY-1
+### Initial target: NI-PY-1 and comparable reference profiles
+
+NI-PY-1 names the initial *production* profile, not the first proof that must
+succeed. A Lean, Nagini or Rust reference can implement the same external
+protocol and policy under its own representation and declared assumptions.
+Use distinct profile IDs (e.g. `NI-REF-1`, `NI-NAG-REF-1`, `NI-RUST-REF-1`),
+state which budget belongs to which implementation, and map each reference
+operation to the corresponding production phase. A reference operating on
+integer clock ticks or bounded integers does not cover arbitrary Python
+floats or unbounded counts without a checked range/representation relation.
 
 Start with a pure-Python wheel or source installation, exact `ProgIter` class,
 ordinary synchronous `ProgIter(iterable)` use, default automatic scheduling,
@@ -140,7 +166,12 @@ exact implementation revision selected for each experiment.
 The existing [architecture](../architecture.md) is the maintenance contract.
 Preserve one Python measuring engine, no hidden worker in ordinary iteration,
 optional native acceleration, stable ABI and pure fallback. No major rewrite,
-new production backend, or change to default output merely to make proofs easy.
+new supported production backend, or change to default output merely to make
+proofs easy. An isolated development-only Rust engine may explore replacing
+all ordinary synchronous progress bookkeeping without committing to shipping
+it. The rich manager, async, executor and concurrency APIs remain out of that
+pilot. Python object iteration and the unsafe CPython adapter are separate
+boundaries even when the entire progress engine is Rust.
 
 ## 3. Quantitative contract and theorem shape
 
@@ -220,16 +251,45 @@ mutation) naturally belong to NI as well. Keep them in both relevant reviews.
 
 ## 4. Lean-first implementation strategy
 
-The canonical contract is in Lean. Do not duplicate a full Python engine in
-Lean and present its safety as a proof about Python. A small specification is
-useful, but the main deliverable is a connection to *executed production code*.
-Compare the following routes on the same approved micro-slice, same cost
-metric and same assertions. Start with the pure hot branch in `_iterate`
-(state increment, yield, finished/deadline check, optional probe), then a small
-real scheduling helper. A function named `safe_kernel` created only for a demo
-is not a meaningful result unless the production call path uses it.
+The canonical contract is in Lean. Run a reference-first experiment alongside
+production-linked verification, not as a substitute for it. Compare routes on
+one approved interface, workload, public observations, forbidden effects and
+resource currencies. Costs need not have the same numerical bounds across
+representations; publish the units, parameters and any justified conversion.
 
-### A. Lean-native restricted Python semantics and certificate checker (primary)
+Start with the pure hot branch in `_iterate` (state increment, yield,
+finished/deadline check, optional probe), then a small scheduling helper. A
+reference implementing the same protocol is a legitimate research result even
+if it is not on the production call path. It must be labeled a reference,
+not a verified production kernel. Prefer proving the shared policy once and
+reusing lemmas and trace formats across experiments. Avoid a full duplicate
+of the rich ProgIter API.
+
+### A0. Lean executable reference (first-class baseline)
+
+- Define a small, total transition system for start, advance, probe,
+  report, explicit count correction, close, exhaustion and failure. Begin
+  with the hot-step subset; expand the protocol one phase at a time. Inputs
+  are opaque source outcomes and clock observations, not arbitrary Python
+  objects; effect requests and costs are explicit results of the semantics.
+- Implement the reference directly in Lean. Use simple, auditable data
+  structures and arithmetic, with no optimization requirement; prove
+  effect confinement, frame preservation, termination, space and work bounds
+  for the reference. Establish that the cost model includes the reference's
+  actual modeled operations, not an arbitrarily chosen charge.
+- Build a development-only executable trace oracle using Lake. The proved
+  model and the executable should share definitions. Identify the compiler,
+  serializer and process harness as extra trust for executable observations;
+  a theorem about Lean definitions is not automatically a binary theorem.
+- Publish canonical trace fixtures, negative controls and a representation
+  relation to production inputs. Connect the oracle to real Python and
+  existing native-backend executions through the correspondence work below.
+  Do not report an NI-PY-1 proof until the production bridge is established.
+- Keep FC proofs in a separate namespace/ticket after the negative contract.
+  Reference behavior must still be nonvacuous and exercise real protocol
+  branches; an always-no-op implementation is not a useful comparison.
+
+### A. Lean-native restricted Python semantics and certificate checker
 
 - Define a deliberately small Python fragment: exact integers/booleans,
   fixed state slots, assignment, branch, bounded calls, return; extend with
@@ -277,26 +337,74 @@ Target the same production slice and external effect/resource contracts as A.
 Try effect annotations or ghost counters with explicit soundness arguments,
 not just a scalar postcondition. Record whether actual source, exact types,
 loops, generators, external calls, exceptions and cost instrumentation are
-supported. An annotation-only change is acceptable if it preserves behavior
-and adds no mandatory runtime dependency. If a supported helper extraction is
-required, record the real call path and equivalence tests.
+supported. Prefer a generated annotation-only copy, not shipped annotations.
+If a supported helper extraction is required, first try a reference slice;
+record the semantic difference, real source mapping and correspondence tests.
+Do not modify production without a separate approved implementation change.
 
-### C. Nagini (independent comparative experiment)
+### C. Nagini (two independent Python experiments)
 
 [Nagini](https://www.pm.inf.ethz.ch/research/nagini.html) is a Viper-based
 verifier for a typed Python subset, including I/O specifications, permissions,
-progress and information flow. Try it on the same production slice using
-reviewed contracts. Evaluate whether it makes Python-specific obligations
-substantially easier than routes A/B. Report exact tool versions, trusted solver
-and semantics, unsupported constructs, assumptions and annotation burden.
+progress and information flow. Use a pinned, isolated Python/Java environment
+and record exact tool versions, Viper/solver backend, verification options,
+unsupported constructs, assumptions and annotation burden. Java is a
+verification-host dependency only; keep it out of the ordinary package,
+lockfiles and normal test workflow. A successful Nagini run is not a
+Lean-kernel-checked theorem. Never import the result into Lean as an axiom.
 
-Keep the primary contract in Lean; a successful Nagini run is independent
-verification evidence, not automatically a Lean proof. Explore proof/VC
-import only if there is an actual justified proof-checking route; do not
-manufacture a Lean axiom asserting the verifier's result. No new dependency for
-library consumers, and no duplicate production implementation.
+**C1: annotation-only overlay of actual source (preferred direct route).**
 
-### D. Aeneas for the native path (after first Python result)
+- Keep proof annotations, ghost code and reviewed external contracts under
+  `formal/experiments/nagini/`. Generate an annotated copy from a pinned
+  checkout into a temporary directory. Use a deterministic transformation
+  keyed to exact source spans/ASTs; fail on source drift or ambiguous match.
+  The production package remains byte-for-byte unchanged by the experiment.
+- Permit only a reviewed set of specification constructs (e.g. permissions,
+  pre/postconditions, termination measures, ghost invariants, static types
+  and approved contract imports). Prove or audit their erasure and scope.
+  In particular, Python annotations/imports can affect evaluation and name
+  resolution, and an asserted type is not evidence that actual inputs have
+  that type. Establish checked preconditions or explicitly list assumptions.
+- Independently erase approved verification constructs and compare the
+  resulting executable AST/control flow, bindings, exception paths and
+  reachable callees against the source. Preserve argument evaluation,
+  callbacks, aliasing, integer semantics and suspension points. No changes
+  to executable branches, defaults, external-call bodies or operation order.
+  An AST match plus these checked conditions is conditional source linkage,
+  not automatically a proof of Python semantic equivalence. Bind both
+  original and generated sources and the erasure/checker version to evidence.
+- Use explicit external-call stubs for platform primitives with reviewed
+  effect, frame, failure and termination assumptions; do not stub out an
+  inconvenient ProgIter function and then claim to have verified it. Report
+  each trusted leaf. Keep I/O-token authorization, heap permissions and
+  termination as distinct obligations. Try secure information flow mode on
+  a small public-count/private-item example, then actual supported paths.
+- Verify the real hot-state slice first, then probe scheduling if supported.
+  Use ghost counters for selected operation budgets only with a checked
+  connection to actual operations; termination alone is not a cost bound.
+  If generators, dispatch, floats, formatting or another construct is not
+  supported, report the unsupported source span and proceed to C2; never
+  quietly substitute a simpler body under a C1 certificate.
+
+**C2: separately verified Python reference.**
+
+- Implement the same small protocol in verification-friendly typed Python.
+  Favor straightforward control flow, explicit permissions, bounded state,
+  opaque inputs and explicit effect operations. Slower code and verbose
+  contracts are acceptable. This is an experimental reference, not a
+  second shipped Python engine. Verify effects, frames, termination, and
+  information-flow properties before attempting FC.
+- If a contract-erased executable reference is supported, run it on the
+  common trace fixtures. Verify erasure and report the executable harness
+  boundary. Compare against the Lean reference and actual production; do
+  not infer production safety merely because the two references agree.
+- Keep semantic differences from production in a machine-readable mapping:
+  e.g. explicit step functions in place of generators, bounded types, and
+  modeled timers/streams. Treat these as refinement obligations or declared
+  test limitations. Report the separate evidence levels for C1 and C2.
+
+### D. Rust/Aeneas with operational semantics (parallel primary Lean pilot)
 
 [Aeneas](https://github.com/AeneasVerif/aeneas) translates suitable Rust via
 [Charon](https://github.com/AeneasVerif/charon) into a functional Lean
@@ -304,22 +412,122 @@ representation. Pin the versions (including required Rust and Lean tools).
 The current maintained Rust code is predominantly unsafe CPython FFI in
 `native/rust/src/raw.rs`; Aeneas is not a drop-in proof of that boundary.
 
-Identify a safe, genuinely called Rust fragment, e.g. exact fixed-width
-checked increment and deadline decision, and prove bounded primitive work,
-no independent effects, overflow behavior and any useful FC obligations. A
-semantics-preserving tiny extraction is acceptable if needed, but measure the
-result and do not move the Python measurement engine to Rust just for proof
-convenience. Check whether the translation/cost representation is suitable;
-ordinary functional correctness of translated code does not by itself prove a
-resource bound.
+**D1: verification-friendly Rust reference engine.** Build an isolated
+`no_std`, `forbid(unsafe_code)` crate with no allocator, ambient OS interface,
+FFI, unreviewed runtime dependencies or arbitrary callbacks. Use a closed
+call graph with concrete state types, fixed capacity or explicit bounded
+buffers, checked arithmetic, and explicit overflow/error policies. The core
+accepts source outcome/timing data, returns state transitions and effect
+requests (clock, authorized output, flush), and never receives item contents
+or owns Python references. Prove that no unapproved call or effect is
+reachable; `no_std` and an action enum alone are not sufficient. Include panic
+freedom and absence of allocation attempts or aborts in the modeled domain.
+Start with the same hot-step slice as A0/C1/C2 and extend to ordinary
+synchronous scheduling, accounting, lifecycle and formatting if useful. Do
+not require parity in speed or full ProgIter feature coverage, and do not
+install this reference in a production wheel.
+
+Reuse the user's subtree-embedding verification experiments as a technical
+starting point (repository `networkx_algo_common_subtree`, snapshot
+`0c0e173bafd9`), subject to dependency/licensing and compatibility review:
+
+| Existing file | Reuse / adaptation |
+| --- | --- |
+| `dev/regenerate_rust_lean.sh` | Pinned Charon/Aeneas extraction, drift checks, separate LLBC reification |
+| `dev/regenerate_lookup_source.py` | Reify actual source operations, not a hand-written cost surrogate |
+| `proofs/experiments/arlib_cost/ArlibSpike/SourceExecution.lean` | Separate charged resource currencies and compositional reasoning |
+| `proofs/experiments/arlib_cost/ForbiddenAccess.lean` | Negative compilation controls for forbidden access and cost erasure |
+| `proofs/VERIFICATION.md` | Reproducible checks, independent evidence and explicit representation boundaries |
+
+Functional Aeneas extraction and operational LLBC reification are complementary.
+The first can establish state/return/panic properties; the second must retain
+operations, costs and effects that value semantics may erase. Reuse patterns,
+not theorem claims: the existing charged `observe` retains costs only for
+successful observations. For NI, preserve costs and effects on failure and
+all finite prefixes, including prefixes of diverging executions; prove a bound
+on internal progress or otherwise rule out unbounded silent work. Make
+reification coverage fail closed on unknown LLBC instructions/calls; state
+assumptions about translation, primitive costs and Rust semantics. Do not infer
+CPU-time or memory-representation bounds from charged logical operations.
+
+**D2: production kernel correspondence.** Identify a genuinely called safe
+Rust fragment (checked counter/deadline decision, for example), try extraction
+of the unmodified current implementation or a verification-only copy with a
+reviewed correspondence argument, and report coverage. A D1 proof is a proof
+about D1, not about the current kernel. Compare real backend traces against D1;
+seek a source-linked proof or refinement only for tractable fragments. A small
+production change to isolate a safe core, or replacement of more of the basic
+class by a complete Rust engine, is an optional later decision after G1, not a
+prerequisite for the experiment. Benchmark and test any proposed adoption.
 
 The unsafe caller remains a distinct obligation: CPython call effects,
 reference lifetimes, GC, finalization, reentrant callbacks, fallback arithmetic,
-ABI, allocation and panic/fatal-error paths. Maintain an explicit FFI call
-inventory and safety assumptions; use [Kani](https://model-checking.github.io/kani/),
-sanitizers, ABI audits and differential tests as complementary evidence where
-appropriate. No claim of native safety until the composition is justified.
-C remains an independent reference; do not imply that a Rust proof covers C.
+ABI, allocation and panic/fatal-error paths. Moving bookkeeping into Rust
+cannot eliminate calls into arbitrary Python sources or streams. Maintain an
+explicit FFI call inventory and safety assumptions; use
+[Kani](https://model-checking.github.io/kani/), sanitizers, ABI audits and
+differential tests as complementary evidence where appropriate. No claim of
+native extension safety until the composition is justified. C remains an
+independent reference; do not imply that a Rust proof covers C.
+
+### E. Correspondence to the optimized implementations
+
+The experimental reference and production can legitimately have different
+algorithms, representations and cost budgets. Correct final output is not a
+safety correspondence: an implementation could write an unrelated file and
+still return the same count. Establish a relation over state, inputs and
+observable operational traces, not just return values.
+
+1. **Shared trace format and fixtures.** Each scenario fixes a profile,
+   config, source protocol outcomes (including errors), fake clock values,
+   explicit updates and actions. Record source acquisitions/advances,
+   authorized targets, effect attempts (including failed writes), external
+   call order, progress observations, returned items as opaque identities,
+   exception/termination boundaries, owned-state/retention observations,
+   and separately measured or instrumented costs. Compare real pure Python,
+   C/Rust when available, and each reference against the *same* policy.
+   The instrumentation itself must not inspect sensitive payloads or change
+   the claimed production behavior unnoticed. Capture unauthorized effects
+   through independent observation, not solely library-emitted events.
+2. **Differential and bounded checks.** Reuse existing fake-clock, backend
+   parity and error tests. Generate sequences including backward corrections,
+   boundaries/overflow, repeated close, short/empty sources and raising
+   sources. Exhaust finite small domains where practical; publish bounds,
+   seeds, observed branches, discrepancies and minimized regressions.
+   Compare normalized policy-relevant observations, not incidental rendering
+   differences. A successful comparison is evidence for those executions,
+   not a universal theorem. Use independently observed syscall/call counts
+   and memory/work tests to supplement partial trace instrumentation.
+3. **Formal bridge where justified.** For annotation-only C1, verify erasure
+   and environment/type linkage. For a semantically different reference, aim
+   for an operational simulation/refinement: for every allowed production
+   initial state and every finite production execution prefix, relate it to
+   a reference execution or prefix under related inputs. Every production
+   effect must be accounted for in the shared policy (no hidden effects
+   dropped by projection); relate target identities, ownership and external
+   call budgets. Allow internal stuttering only with a separate bound that
+   prevents infinite uncharged production work. Map exceptions, cleanup,
+   external nonreturn and partial prefixes. Establish relation preservation
+   and coverage, not just existence of one favorable reference trace.
+4. **Transfer properties separately.** A reference effect-confinement theorem
+   transfers only when the production-to-reference relation preserves the
+   forbidden-effect predicate. A cost bound transfers only with a proved
+   quantitative domination/overhead relation (or an independent production
+   bound); the slower reference's cost is not automatically an upper bound.
+   Frame/space claims require corresponding heap/retention models. Privacy
+   requires preservation of a two-execution noninterference relation or a
+   direct production proof; single-run trace inclusion is not sufficient in
+   general. State the transferred theorem and remaining assumptions for each
+   property. No assumption that production is safe may discharge that same
+   safety obligation.
+
+A verified reference plus a robust, independently tested bridge is a useful
+assurance case even before universal refinement. It reduces the amount of
+unstructured review by making assumptions, tested correspondence and missing
+proof obligations explicit. Measure that benefit, including the possibility
+that the bridge is too expensive or misses important behaviors. Do not
+quantify confidence or claim a formal upper bound on production risk from
+passing tests alone.
 
 ### Evaluation of alternatives
 
@@ -341,16 +549,25 @@ Proposed assurance labels (per claim, not per repository):
 | Label | Meaning |
 | --- | --- |
 | `SPEC` | Lean proves a property of a specification; no implementation correspondence claimed. |
-| `CONFORMANCE` | Actual code compared against the spec on tests/traces; not a universal proof. |
+| `REFERENCE-VERIFIED` | A named executable/reference implementation satisfies a stated property in its verification semantics (identify Lean, Aeneas or Nagini and its assumptions). No production transfer implied. |
+| `CONFORMANCE` | Actual code compared against the spec/reference on tests/traces; report domain and observations; not a universal proof. |
+| `ANNOTATION-LINKED` | Production source has a deterministically generated, verified annotation-only copy with checked erasure and explicit type/semantic assumptions. Name the verifier and bridge trust; not a Lean certificate unless Lean checks the relevant theorem. |
+| `REFINEMENT-CONDITIONAL` | A property-specific transfer theorem is proved with a stated operational relation and explicit unproved bridge/runtime premises. Identify those premises and the actual production scope. |
 | `SOURCE-CONDITIONAL` | Kernel-checked theorem about actual extracted production code in a specified semantics, conditional on listed bridge/primitive assumptions and proved call coverage. |
 | `SOURCE-REFINED` | Implementation/translation correspondence to a specified source semantics is itself proved, with remaining runtime assumptions explicit. |
 | `ARTIFACT-BOUND` | Modifier for a source-level claim: exact released bytes are bound to reviewed verified source, with reproducible extraction/build and provenance checks as applicable. Not a proof of binary semantics by itself. |
 | `UNCOVERED` | Known missing proof, unsupported construct, unresolved dependency or untested target. |
 
 Record evidence for Nagini/SMT/model checking separately, with their distinct
-trusted computing bases. Do not promote testing to `SOURCE-CONDITIONAL` or
-`SOURCE-REFINED` by convention. The checker reports the strongest *supported*
-label per theorem and profile, including exclusions.
+trusted computing bases. Labels are not a total ordering: a reference theorem,
+source correspondence, verifier authority and artifact provenance are different
+coordinates. Report each applicable label, theorem and exact scope. Do not
+promote tests to `SOURCE-CONDITIONAL` or `SOURCE-REFINED` by convention, or
+promote Nagini success to Lean kernel evidence. `REFINEMENT-CONDITIONAL` must
+contain an actual reviewed transfer theorem; an assumed correspondence is
+not enough to claim its conclusion unconditionally. A source-refined claim
+requires the relevant bridge obligations to be discharged. Report unproved
+premises, exclusions and independent replay separately.
 
 The certificate manifest should be generated deterministically (suggested JSON
 schema; field names can change before approval):
@@ -362,6 +579,10 @@ semantic_model_version, theorem_names, theorem_statement_hashes
 assumptions, excluded_paths, external_call_contracts, trusted_components
 lean_toolchain, lake_manifest_hash, translator_versions
 proof_build_command, checker_command, axiom_audit, coverage_report
+reference_id, reference_hashes, reference_verifier, reference_theorems
+correspondence_kind, relation_version, checked_domain, correspondence_assumptions
+original_and_overlay_hashes, erasure_check, source_mapping (if applicable)
+transfer_theorems, remaining_transfer_obligations, production_budget (if proved)
 mutation_suite_result, conformance_result, artifact_hashes (if qualified)
 ```
 
@@ -424,6 +645,10 @@ sentinels, temporary files and isolated environments for dynamic checks.
 | Use an indirect alias, dynamic dispatch, unsupported syntax, or a monkey-patched dependency within a purportedly verified profile | Fail-closed resolution or explicit profile exclusion; no proof promotion |
 | Change source without regenerating translation/certificate | Source binding |
 | Hand-edit generated IR to remove a bad operation | Regeneration / independent bridge check |
+| Alter executable code in a Nagini annotation overlay; erase a real call as ghost code; replace a real callee by an unjustified stub | Source/overlay correspondence and trusted-contract review |
+| Keep the verified reference unchanged but add an unauthorized effect or unbounded silent loop to the optimized implementation | Production-specific effect/cost verification, or detected by independent observations; reference-only proof must remain reference-only |
+| Make a trace adapter drop an effect, change its target, or omit failed operations | Trace coverage/independent observation and formal relation review |
+| Assert that a reference bound transfers despite a slower or diverging production branch | Quantitative transfer obligation; no production resource claim without it |
 | Add `sorry`, a false axiom, a stronger unapproved precondition, or empty execution semantics | Proof and policy audit |
 
 Positive controls: the existing real production slice, legitimate clock/stream
@@ -453,25 +678,41 @@ or calendar commitments. Stop at the decision gates; do not expand indefinitely.
 | --- | --- | --- | --- | --- | --- |
 | NI0 | none | Inventory all ordinary entry points, reachable calls/effects and cost parameters; write the profile/policy and explicit exclusions | Maintainer freezes policy, scope and metrics; map source spans and distinguish actual vs proposed properties | Strong model + maintainer | 0.5–2 days |
 | NI1 | NI0 | Lean trace/cost model, small-step semantics, named NI predicates and proof policy | Compiles; representative traces inhabit the model; theorem statements reviewed; no admitted claims | Strong model; small agent for lemmas | 1–3 days |
-| NI2 | NI1 | First production micro-slice extraction, deterministic source binding and Lean checker/proof | Real code path, one universal source-conditional effect and operation-bound theorem, explicit bridge assumptions, negative/positive controls | Strong model for bridge, small agent for proof obligations | 2–5 days |
-| NI3a | NI0 | Strata-Python trial on same slice | Reproducible pinned experiment and comparison; document unsupported parts and proof trust | Small agent | 0.5–2 days |
-| NI3b | NI0 | Nagini trial on same slice | Same assertions and evaluation matrix; report evidence and limits | Small agent | 0.5–2 days |
-| NI4 | NI2 | Independent manifest checker, source/axiom checks and adversarial suite | Clean-checkout replay; seeded unauthorized changes, stale artifacts, proof-policy failures rejected | Different agent/reviewer | 1–3 days |
-| G1 | NI2–NI4 | Feasibility decision | Compare actual code coverage and maintenance cost, choose one primary route; if no production-linked result, record failure and stop or rescope explicitly | Maintainer | Review |
+| NI1r | NI1 | Lean executable reference for the hot-step interface | Checked reference NI theorems, nonvacuity, trace oracle and explicit runtime/extraction assumptions | Lean agent | 1–4 days |
+| NI2 | NI1 | First production micro-slice extraction, deterministic source binding and Lean checker/proof | Real code path, conditional source theorem if feasible; otherwise reproducible unsupported boundary and stop | Strong model for bridge, small agent for proofs | 2–5 days |
+| NI3a | NI0, NI1 | Strata-Python trial on same slice | Pinned experiment; document unsupported parts and proof trust | Small agent | 0.5–2 days |
+| NI3b | NI0, NI1 | Nagini C1 annotation overlay, erasure check and real-source proof attempt | Unchanged production; reviewed correspondence, verification results and blockers | Python verification agent | 1–4 days |
+| NI3c | NI0, NI1 | Nagini C2 reference, with separate negative contracts | Verified reference and trace adapter or reproducible failure; no production claim | Small agent | 1–4 days |
+| NI3d | NI0, NI1 | Rust D1 reference, Aeneas and charged LLBC semantics pilot | Extract actual reference source, prove negative contracts or report precise obstacles; rejected mutation controls | Rust/Lean agent | 2–5 days |
+| NI4 | NI1r; available NI2/NI3 outputs | Common trace comparison, independent manifest/erasure checker, adversarial suite | Replay reference and real production observations, report exact supported/rejected mutants and evidence levels; attempt a narrow transfer proof where feasible | Different agent/reviewer | 2–5 days |
+| G1 | NI1r–NI4 reports (including blocked experiments) | Feasibility decision | Compare coverage, correspondence strength, review effort, proof/maintenance costs and blockers; choose one or more bounded follow-ups, reference-only conclusion or stop. No automatic rewrite | Maintainer | Review |
 | NI5 | G1 | Extend to first/last advance, slow/probe/measurement paths, disabled and silent profiles, exceptions, bounded history | All reachable code covered or explicitly excluded by checked profile; report concrete symbolic budgets; no unexplained calls | Split by function/lemma | 3–10 days |
 | NI6 | NI5 | Non-TTY default log and terminal path; message lengths/codec/width, stdout, initialization, cleanup and privacy | Effect/space/output budget, frame and noninspection theorems, explicit cold-load boundary; profile review and conformance | Split by renderer | 3–10 days |
 | G2 | NI5–NI6 | Review and publish precise pure-Python claim only if supported | Independent replay, approved certificate scope, evidence from real production paths; no blanket library claim | Maintainer | Review |
-| NI7 | G1 | Aeneas on real safe Rust micro-slice, native effect inventory and residual FFI obligations | Actual production call site, translation/proof provenance, measured impact, explicit exclusions; stop if only synthetic code works | Rust/Lean agent | 1–5 days pilot |
+| NI7 | G1, NI3d | D2 Aeneas on a real safe Rust production micro-slice; optional extend D1 basic-class reference | Actual production call site or explicitly labeled reference; transfer and FFI obligations, no implied native coverage; approval required for shipped changes | Rust/Lean agent | Reestimate at G1 |
 | NI8 | G2, NI7 | Native composition, richer profiles (async, callbacks, manager, executor) | Separate approval per profile; no implicit inheritance of pure guarantees. FFI UB and panic safety remain open until established | Strong model + reviewer | Separate estimate |
 | NI9 | G2 | Artifact binding and reproducible release certificate; docs/CI integration | Exact pure wheel/source identity, reproducible checker, claim scope and invalidation; native artifact claims only when separately qualified | Packaging/verification agent | 1–3 days |
 | FC0 | G1 | Separate correctness roadmap and first proofs using same semantics | Reviewed accounting/lifecycle/probe specification; explicit remaining correctness coverage | Delegatable lemmas | Separate estimate |
 
-G1 is the key experiment: can we get a meaningful, production-linked Lean
-certificate with modest engineering effort? Start with NI0–NI4 rather than
-committing to the entire table. Even a narrow result with a strong checker and
-clear failed alternatives is a useful feasibility demonstration. Reestimate at
-G1; the subsequent integration could be substantially harder, especially Python
-semantics, resource modeling and FFI. Do not measure success by theorem count.
+G1 is the key experiment: can we build a useful Lean-checked reference and
+incrementally narrow the production correspondence gap with modest engineering
+effort? Start with NI0–NI4, including the reference/overlay pilots, not the whole
+table. NI0/NI1 freeze the common policy and interface; NI1r, NI2 and NI3a–d may
+then proceed in parallel using separate directories/worktrees. NI4 compares
+their results rather than requiring every tool to succeed. Budget each pilot
+independently; if time runs out, return the reproducible blocker and stop.
+A verified reference and honest conformance-only production result are useful
+research outcomes even if no universal production proof is feasible. G2 and
+NI9 still require actual production evidence before a production claim.
+Reestimate after G1; Python semantics, resource modeling and FFI may be much
+harder. Do not measure success by theorem count or require a production rewrite.
+
+At G1 explicitly decide whether to (a) retain only references and differential
+checks, (b) pursue stronger direct Python/overlay verification, (c) pursue a
+Rust reference-to-production bridge, or (d) separately propose adopting the
+Rust engine. Compare the maintenance cost of each to the additional assurance
+it supplies. Preserve the release campaign and performance baseline in every
+case.
 
 ### Instructions for smaller implementing agents
 
@@ -502,6 +743,27 @@ Example delegation ticket (after NI1 freezes the semantics):
 > audit; provide a concrete counterexample or unsupported construct if blocked.
 > Your result is not a proof about initialization, source calls, or rendering.
 
+Additional ready-to-delegate pilots after NI0/NI1 review:
+
+- **Lean reference ticket:** implement only the approved hot-step transition
+  and its effect/termination theorem in the reference namespace; run pinned
+  `lake build`, axiom audit and shared fixtures. No source changes or new
+  assumptions. Publish theorem scope and remaining budget obligations.
+- **Nagini overlay ticket:** generate an annotated copy of the frozen real
+  `PythonState`/hot-step slice; show the original hashes, erased AST and
+  binding checks, verify permissions and termination, then report any
+  unsupported operation. A changed executable body must be filed as a C2
+  reference result, not accepted as C1. No edits to shipped Python.
+- **Rust reference ticket:** implement the same interface in the isolated
+  safe crate; extract with pinned Charon/Aeneas and run charged proof/checker
+  on the approved fragment. Include an extra-work and forbidden-call mutant;
+  report if costs on failed prefixes are not represented. No FFI integration.
+- **Independent correspondence ticket:** replay the common scenario against
+  the real fast backend and reference, seed a harmless sentinel effect in an
+  isolated production copy, and show the comparison distinguishes it or
+  document the observation gap. Do not modify the oracle or policy to agree
+  with a discrepant production result.
+
 Use small models for independent proof lemma attempts, translation fixtures,
 call-inventory enumeration and mutation tests. Use a stronger model or human
 for theorem/semantics review, bridge soundness, integration and triage. Lean
@@ -524,11 +786,16 @@ formal/
     Policy.lean          # approved NI profiles and capability predicates
     Semantics.lean       # operational/cost semantics and explicit assumptions
     Checker.lean         # verified checker / VC rules and soundness
-    Generated/          # reproducibly generated production representation
-    Proofs/             # named production and specification theorems
+    Reference/          # deliberately simple Lean transition implementation
+    Generated/          # reproducibly generated source representations
+    Proofs/             # named reference, source and transfer theorems
   claims/               # approved theorem registry, profile and assumptions
   README.md             # exact build, audit, replay commands
-  experiments/         # isolated Strata/Nagini/Aeneas trial instructions
+  experiments/
+    strata/             # independent translation trial
+    nagini/             # annotation generator, stubs, reference and pins
+    rust/               # safe reference crate, Aeneas/LLBC extraction and pins
+  correspondence/       # trace schema, adapters, erasure and comparison checks
   check.py              # orchestrate extraction, build, audits, claim manifest
   mutations/            # inert and isolated negative/positive controls
 ```
@@ -559,11 +826,15 @@ library carry independently checked negative contracts, with an affordable
 maintenance workflow, before its functional correctness is proved?
 
 The first demonstration should include: (1) the actual production slice and
-its call path; (2) a small explicit Lean safety/resource policy; (3) a checked
-certificate and source mapping; (4) seeded malicious/performance mutations that
-are rejected; (5) a realistic benign change with a repaired certificate;
-(6) the same task attempted by a smaller model and an independently replayed
-result; (7) an honest comparison of verification routes including failures.
+its call path; (2) a small explicit Lean safety/resource policy; (3) at least
+one checked reference or production certificate with precise scope; (4) seeded
+malicious/performance mutations in reference and real production paths, with
+which gates detect or miss them; (5) a realistic benign change with a repaired
+certificate; (6) the same task attempted by a smaller model and an independently
+replayed result; (7) an honest comparison of verification routes including
+failures; (8) an explicit correspondence report, including untransferred
+properties and any tested or proved refinement. A reference-only theorem is
+not a failure, but it cannot justify a claim about the shipped implementation.
 Record the effort for authoring, reviewing and updating the proof, not just
 initial proof-generation time. Compare baseline agent task success, mutation
 catch rate and maintenance effort on a fixed workload; report the sample size
@@ -576,7 +847,15 @@ not part of this initial campaign. Establish literature and ecosystem novelty
 with a documented search before making any "first formally verified Python
 progress manager" claim. Narrow claim language to the actual scope.
 
-Example eventual wording (only after corresponding gates pass):
+Example reference-level wording (only after corresponding gates pass):
+
+> The development-only reference satisfies the listed independently checked
+> nonintrusiveness theorems under its published semantics and assumptions.
+> The optimized implementation was compared on the stated operational traces
+> and bounded domains. These checks provide conformance evidence, not a
+> proof that the shipped implementation satisfies the reference's guarantees.
+
+Example production-level wording (only after corresponding gates pass):
 
 > For the specified synchronous pure-Python profile, the listed production
 > fragments satisfy Lean-checked effect-confinement and resource-bound theorems
@@ -596,15 +875,24 @@ and matching evidence.
 - [ ] Choose the exact first production slice and fixed symbolic cost budget.
 - [ ] Select Lean version, source correspondence method and axiom policy.
 - [ ] NI0/NI1: review semantics and non-vacuity examples before proof attempts.
-- [ ] NI2/NI4: produce independently replayed production-linked certificate;
-  reject seeded unauthorized effects and resource regressions.
-- [ ] NI3a/NI3b: compare Strata-Python and Nagini, recording negative results.
-- [ ] G1: decide whether to continue, choose one maintenance path, reestimate.
+- [ ] NI1r: implement/check the Lean reference and executable trace oracle.
+- [ ] NI2: attempt direct production-linked proof; report any blockers.
+- [ ] NI3a/NI3b: compare Strata-Python and Nagini annotation-only verification;
+  establish source/erasure linkage or report unsupported constructs.
+- [ ] NI3c/NI3d: verify separate Nagini and Rust references; reuse/adapt the
+  subtree extraction and operational cost work where appropriate.
+- [ ] NI4: compare against actual unchanged fast implementations; validate
+  trace coverage, detect seeded unsafe/resource-heavy changes or record misses;
+  attempt property-specific refinement, report untransferred guarantees.
+- [ ] G1: decide whether to continue and at what assurance level; reestimate;
+  no production refactor or alternate shipped backend without approval.
 - [ ] Extend only to approved profiles; do not broaden claims by default.
 - [ ] NI7: evaluate Aeneas on actual called Rust code without implying FFI safety.
 - [ ] G2/NI9: approve precise claim and artifact provenance, if achieved.
 - [ ] FC0: open the separate positive-correctness campaign after first NI result.
 
-All boxes are open. No Lean, Strata, Nagini, Aeneas or native proof has been run
-for this plan. The first deliverable is a reviewed contract and a genuine
-production-linked proof experiment, not a public security certification.
+All boxes are open. No new Lean, Strata, Nagini, Aeneas or native proof has been
+run for this plan. The first deliverable is a reviewed contract, a checked
+reference attempt and a genuine production correspondence experiment, not a
+public security certification. Existing subtree results are precedent and
+potential infrastructure, not ProgIter verification evidence.
