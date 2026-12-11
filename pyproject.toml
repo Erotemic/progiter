@@ -89,7 +89,7 @@ packages.find.exclude = [
 ]
 
 [tool.uv]
-exclude-newer = "2026-06-22"
+exclude-newer = "2026-06-23T04:00:00Z"
 
 [tool.mypy]
 ignore_missing_imports = true

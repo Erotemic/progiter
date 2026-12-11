@@ -148,15 +148,36 @@ def test_width_resolution_and_resize(monkeypatch):
             return 42
     stream = Stream()
     columns = [90]
-    def get_size(fd):
-        assert fd == 42
+    calls = []
+    original_get_size = os.get_terminal_size
+
+    def get_size(fd=1):
+        # os is shared with pytest, shutil, and other libraries. Only fake
+        # the descriptor belonging to our test stream; preserve the real
+        # function's behavior (including its default argument) otherwise.
+        if fd != 42:
+            return original_get_size(fd)
+        calls.append(fd)
         return os.terminal_size((columns[0], 20))
+
     monkeypatch.setattr(os, 'get_terminal_size', get_size)
+    # pytest's own terminal writer can query stdout during this test.
+    # Check that the patched function delegates rather than asserting.
+    try:
+        stdout_size = original_get_size(1)
+    except OSError:
+        with pytest.raises(OSError):
+            os.get_terminal_size()
+    else:
+        assert os.get_terminal_size() == stdout_size
     monkeypatch.setenv('COLUMNS', '120')
     p = task(stream=stream, ncols=None, clearline=True, desc='Long description' * 10)
     p.begin()
     assert terminal_width(stream, None) == 90
+    assert calls and set(calls) == {42}
+    count = len(calls)
     assert terminal_width(stream, 20) == 20
+    assert len(calls) == count
     assert len(body(p)) > 30
     columns[0] = 30
     p.refresh()

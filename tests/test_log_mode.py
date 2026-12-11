@@ -314,9 +314,14 @@ SCRIPT = "from progiter import ProgIter; list(ProgIter(range(3), desc='subproces
 def test_subprocess_pipe():
     result = subprocess.run([sys.executable, '-c', SCRIPT], check=True,
                             capture_output=True, env={**os.environ, 'PROGITER_MODE': 'auto'})
-    assert result.stdout.startswith(b'subprocess: started')
-    assert b'subprocess: completed' in result.stdout
-    assert b'\r' not in result.stdout and b'\x1b' not in result.stdout
+    # Windows text stdout translates line endings to CRLF. Accept those
+    # record separators, but never accept standalone carriage returns (the
+    # overwrite/redraw control character we are testing against).
+    output = result.stdout.replace(b'\r\n', b'\n')
+    assert output.startswith(b'subprocess: started')
+    assert b'subprocess: completed' in output
+    assert output.endswith(b'\n')
+    assert b'\r' not in output and b'\x1b' not in output
     assert not result.stderr
 
 

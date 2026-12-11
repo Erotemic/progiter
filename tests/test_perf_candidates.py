@@ -183,10 +183,12 @@ def test_benchmark_cli_smoke(tmp_path):
     script = DEV / 'bench_perf.py'
     if not script.is_file():
         pytest.skip('developer sources not present')
-    subprocess.run([sys.executable, str(script), 'run', '--items', '100', '--repeat', '2',
-                    '--warmup', '1', '--body', 'empty', '--case', 'progiter.default',
-                    '--case', 'candidate.private_slots.default', '--no-competitors',
-                    '--no-startup', '--output', str(path)], check=True, env=env, timeout=30)
+    result = subprocess.run([sys.executable, str(script), 'run', '--items', '100', '--repeat', '2',
+                             '--warmup', '1', '--body', 'empty', '--case', 'progiter.default',
+                             '--case', 'candidate.private_slots.default', '--no-competitors',
+                             '--no-startup', '--output', str(path)], env=env, timeout=30,
+                            capture_output=True, text=True, errors='replace')
+    assert result.returncode == 0, (result.stdout, result.stderr)
     result = json.loads(path.read_text())
     assert result['schema_version'] == 1
     assert len(result['environment']['package_source_sha256']) == 64

@@ -25,6 +25,23 @@ def adapter():
     return module
 
 
+def test_uv_cutoff_matches_lock():
+    """Strict CI installs must use the same instant in every timezone."""
+    from datetime import datetime, timezone
+    tomllib = pytest.importorskip('tomllib')
+    lock_path = ROOT / 'uv.lock'
+    if not lock_path.is_file():
+        pytest.skip('requires project lockfile')
+    config = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
+    lock = tomllib.loads(lock_path.read_text(encoding='utf-8'))
+    cutoff = config['tool']['uv']['exclude-newer']
+    assert isinstance(cutoff, str)
+    instant = datetime.fromisoformat(cutoff.replace('Z', '+00:00'))
+    assert instant.tzinfo is not None, 'use a timezone-qualified instant, not a local date'
+    locked = datetime.fromisoformat(lock['options']['exclude-newer'].replace('Z', '+00:00'))
+    assert instant.astimezone(timezone.utc) == locked.astimezone(timezone.utc)
+
+
 def test_selection(adapter, monkeypatch):
     monkeypatch.delenv('PROGITER_BUILD_NATIVE', raising=False)
     assert adapter._selection() == ('none', {})
