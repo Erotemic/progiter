@@ -21,7 +21,7 @@ explicitly requested (the old backend selectors remain available).
 The core works without a compiler. Optional native acceleration is loaded
 only for eligible synchronous runs. Set ``PROGITER_DISABLE_NATIVE=1`` to
 force the portable Python implementation. The ordinary PyPI release policy
-remains pure Python; the Rust ``no_std`` accelerator is an explicit Linux
+remains pure Python; the Rust ``no_std`` accelerator is an explicit
 qualification build targeting CPython's stable ABI (``cp310-abi3``). The
 independent C kernel is retained for comparison. See the
 `native build notes <https://github.com/Erotemic/progiter/blob/main/native/README.md>`_

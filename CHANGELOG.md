@@ -19,7 +19,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Installed quick reference (`python -m progiter --examples`), executable
   documentation examples, and typed iterable/task APIs.
 - Optional, lazily loaded CPython 3.10 stable-ABI acceleration. A maintained
-  minimal-runtime Rust kernel is available for explicit Linux builds; an
+  minimal-runtime Rust kernel is available for explicit native qualification builds; an
   independent C reference and the pure-Python implementation remain available.
 
 ### Changed

@@ -5,7 +5,9 @@ implementation. The independent C implementation is retained for behavioral,
 performance, and size comparisons. Python remains the mandatory fallback.
 No native wheels are published by this change.
 
-From a conventional CPython environment on Linux, with Cargo/rustc and readelf:
+From a conventional 64-bit CPython environment with Cargo/rustc (Linux also
+requires readelf; macOS requires otool and nm; Windows requires the MSVC
+toolchain):
 
 ```bash
 python native/build_inplace.py --implementation rust
@@ -74,11 +76,13 @@ The Rust build copies actual dependency license files and build provenance
 into the wheel's private `_native_licenses` directory. They are not imported
 at runtime. The compiler-free and C reference wheels omit those generated
 files. Review Rust toolchain notices and final distribution obligations before
-publishing. Native qualification runs through Xcookie-generated checks.yml and does not publish. The production
-Rust wheel path is Linux-only for now; Windows/macOS, Linux ARM64, portable
-manylinux/musllinux tags, sanitizers, and subinterpreter testing remain gates.
+publishing. Native qualification runs through Xcookie-generated checks.yml
+and does not publish. M13 adds host build candidates for Linux ARM64, macOS
+arm64/x64, and Windows x64, plus portable manylinux/musllinux x64/ARM64 builds.
+These are candidate targets until their real CI runs succeed. See
+[distribution policy](../docs/native_distribution.md) for activation gates.
 The measured M10c experiment passed CPython 3.10--3.14 on Linux x86-64.
 At the green revision `0a33052`, SourceChecks also qualified the maintained
 Linux Rust wheel and C reference wheels on Linux, macOS, and Windows across
-3.10--3.14. Final release-candidate performance, native 3.15, Rust portability,
-and the other gates above remain outstanding. See the [active roadmap](../docs/planning/roadmap.md).
+3.10--3.14. Final release-candidate performance, native 3.15, Rust portability, sanitizer/subinterpreter evidence,
+and licensing remain outstanding. See the [active roadmap](../docs/planning/roadmap.md).

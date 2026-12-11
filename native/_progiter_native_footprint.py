@@ -9,6 +9,7 @@ import hashlib
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import zlib
 
@@ -35,6 +36,18 @@ def describe(path):
               'binary_sha256': hashlib.sha256(data).hexdigest(),
               'deflate_bytes': len(zlib.compress(data, level=9)),
               'elf': None}
+    if data[:2] == b'MZ':
+        result['pe'] = {'needed': pe_imports(data)}
+        return result
+    if data[:4] in (b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf'):
+        if shutil.which('otool') and shutil.which('nm'):
+            deps = subprocess.check_output(['otool', '-L', str(path)], text=True)
+            symbols = subprocess.check_output(['nm', '-u', str(path)], text=True)
+            result['macho'] = {
+                'needed': [line.strip().split(' (', 1)[0] for line in deps.splitlines()[1:] if line.startswith((' ', '\t'))],
+                'dynamic_imports': [line.split()[-1] for line in symbols.splitlines() if line.split()],
+            }
+        return result
     if data[:4] != b'\x7fELF' or not shutil.which('readelf'):
         return result
     # No ldd: it may execute the input. Only inspect its static metadata.
@@ -116,3 +129,86 @@ def check_minimal_runtime(footprint, link_map=None):
         raise ValueError(f'unresolved Rust runtime symbols: {bad}')
     if link_map and ('std' in link_map['rust_archives_seen'] or 'panic_unwind' in link_map['rust_archives_seen']):
         raise ValueError(f'unexpected Rust runtime archives: {link_map}')
+
+
+# PE import-directory inspection needs no build dependency or executable loader.
+# The image is compiler output, but still validate every offset before reading.
+def pe_imports(data):
+    def unpack(fmt, offset):
+        if offset < 0 or offset + struct.calcsize(fmt) > len(data):
+            raise ValueError('truncated PE image')
+        return struct.unpack_from(fmt, data, offset)
+
+    if data[:2] != b'MZ':
+        raise ValueError('expected PE image')
+    pe, = unpack('<I', 0x3c)
+    if data[pe:pe + 4] != b'PE\0\0':
+        raise ValueError('invalid PE signature')
+    _, section_count, _, _, _, optional_size, _ = unpack('<HHIIIHH', pe + 4)
+    optional = pe + 24
+    magic, = unpack('<H', optional)
+    if magic != 0x20b:
+        raise ValueError('expected 64-bit PE32+ image')
+    directory_count, = unpack('<I', optional + 108)
+    if directory_count < 2 or optional_size < 128:
+        raise ValueError('missing PE import directory')
+    import_rva, import_size = unpack('<II', optional + 120)
+    if directory_count > 13 and optional_size >= 224:
+        delay_rva, delay_size = unpack('<II', optional + 112 + 13 * 8)
+        if delay_rva or delay_size:
+            raise ValueError('unexpected PE delay imports')
+    sections = []
+    for i in range(section_count):
+        vs, rva, raw_size, raw = unpack('<IIII', optional + optional_size + i * 40 + 8)
+        sections.append((rva, raw_size, raw))
+
+    def offset(rva, size):
+        for start, length, raw in sections:
+            if start <= rva and rva - start + size <= length:
+                pos = raw + rva - start
+                if pos + size <= len(data):
+                    return pos
+        raise ValueError('unmapped PE RVA')
+
+    if not import_rva or import_size < 20:
+        raise ValueError('missing PE imports')
+    names = []
+    for step in range(0, import_size - 19, 20):
+        row = unpack('<IIIII', offset(import_rva + step, 20))
+        if not any(row):
+            return sorted(set(names))
+        start = offset(row[3], 1)
+        # Windows DLL names are ASCII, NUL terminated. Bound the lookup.
+        end = data.find(b'\0', start, min(len(data), start + 512))
+        if end < 0:
+            raise ValueError('unterminated PE DLL name')
+        names.append(data[start:end].decode('ascii').lower())
+    raise ValueError('unterminated PE import table')
+
+
+def check_platform_runtime(footprint, platform_name):
+    """Retain the ELF gate and reject version-specific Python/runtime linkage."""
+    if platform_name.startswith('linux'):
+        return check_minimal_runtime(footprint)
+    if platform_name == 'darwin':
+        info = footprint.get('macho')
+        if not info:
+            raise ValueError('minimal runtime check requires Mach-O inspection')
+        deps = info['needed']
+        if any('libstd' in d.lower() or 'libpython' in d.lower() or
+               '/python.framework/' in d.lower() for d in deps):
+            raise ValueError(f'unexpected Mach-O dependency: {deps}')
+        bad = [s for s in info['dynamic_imports'] if 'rust_eh_personality' in s or
+               s.lstrip('_').startswith(('rust_alloc', 'rust_dealloc', 'rust_realloc'))]
+        if bad:
+            raise ValueError(f'unresolved Rust runtime symbols: {bad}')
+    elif platform_name == 'win32':
+        info = footprint.get('pe')
+        if not info:
+            raise ValueError('minimal runtime check requires PE inspection')
+        deps = info['needed']
+        if 'python3.dll' not in deps or any(('python' in d and d != 'python3.dll') or
+                                              'libstd' in d for d in deps):
+            raise ValueError(f'expected stable python3.dll only: {deps}')
+    else:
+        raise ValueError(f'unsupported binary platform {platform_name}')

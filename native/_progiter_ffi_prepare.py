@@ -63,9 +63,9 @@ def narrow_bindings(root):
     }
     # Compute all changes before writing. A mismatching version must not be
     # left half-patched. Keep every other FFI declaration unchanged.
-    updated = {name: transform((root / name).read_text()) for name, transform in changes.items()}
+    updated = {name: transform((root / name).read_text(encoding='utf-8')) for name, transform in changes.items()}
     for name, data in updated.items():
-        (root / name).write_text(data)
+        (root / name).write_text(data, encoding='utf-8', newline='\n')
     return sorted(updated)
 
 

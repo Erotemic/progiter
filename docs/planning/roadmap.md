@@ -40,6 +40,10 @@ verification remain release gates. No version bump or native alias change.
 
 ### M13: Native distribution
 
+Candidate build paths and Xcookie-generated qualification jobs implemented.
+Actual new-target CI results, native performance and safety review remain gates;
+see [native distribution](../native_distribution.md). Publication is disabled.
+
 - Keep Rust as the preferred maintained binary and C as an independent
   reference. Re-qualify the actual Rust distribution on all intended targets.
 - Extend the same-wheel checks to CPython 3.15; qualify Linux ARM64 and portable

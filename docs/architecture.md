@@ -1,7 +1,7 @@
 # ProgIter architecture and maintenance contract
 
 This describes the implemented 3.0 development tree after the M12
-default-mode migration. The public usage reference is
+default-mode migration and M13 qualification tooling. The public usage reference is
 [`progiter/quickstart.rst`](../progiter/quickstart.rst), which is both shipped in
 the wheel and included by the Sphinx quickstart page. `help(ProgIter)` and the
 actual signatures are authoritative. See the [release roadmap](planning/roadmap.md)
@@ -96,6 +96,8 @@ Rust panic. Keep C independent so differential tests remain useful.
   commands in `tool.xcookie.ci_source_checks` and `dev/ci/qualify_native.py`.
   Do not hand-edit generated workflows. The current release workflow publishes
   the universal pure wheel and sdist, not native qualification artifacts.
+  Optional wheel publication is a separate explicit configuration decision; see
+  [native distribution](native_distribution.md).
 - Build the same native wheel once, inspect tags/content and independently
   audit the ABI, then exercise the identical bytes across target interpreters.
   See the native README for current platform limitations.

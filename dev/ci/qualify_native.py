@@ -8,17 +8,23 @@ requested native toolchain. The output directory must not already exist.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'dev/benchmarks'))
 from check_wheel import check  # noqa: E402
-from verify_abi3 import verify  # noqa: E402
+from verify_abi3 import verify, stable_binary  # noqa: E402
+
+sys.path.insert(0, str(ROOT / "native"))
+from _progiter_native_footprint import describe, check_platform_runtime  # noqa: E402
 
 
 def run(args, *, cwd=ROOT, env=None, **kwargs):
@@ -44,7 +50,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--implementation', choices=['c', 'rust'], required=True)
     parser.add_argument('--output-dir', type=Path, required=True)
-    parser.add_argument('--versions', nargs='+', help='CPython minor versions to install with uv; default current Python')
+    versions = parser.add_mutually_exclusive_group()
+    versions.add_argument('--versions', nargs='+', help='CPython minor versions to install with uv; default current Python')
+    versions.add_argument('--python-executable', action='append', help='Use preinstalled interpreters (repeatable)')
+    parser.add_argument('--repair-linux', choices=['manylinux_2_28', 'musllinux_1_2'],
+                        help='Auditwheel-repair before testing, inside the matching Linux environment')
     args = parser.parse_args()
     out = args.output_dir.resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -62,13 +72,38 @@ def main():
         run([*uv_build, '--wheel', '-C', 'native=' + implementation, '--out-dir', out / dirname], cwd=source, env=env)
     pure, = (out / 'pure').glob('*.whl')
     wheel, = (out / 'native').glob('*.whl')
+    raw_wheel_sha256 = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    if args.repair_linux:
+        if not sys.platform.startswith('linux'):
+            parser.error('--repair-linux requires Linux')
+        raw_dir = out / 'raw-native'
+        (out / 'native').rename(raw_dir)
+        raw_wheel = raw_dir / wheel.name
+        plat = args.repair_linux + '_' + platform.machine()
+        run(['auditwheel', 'repair', '--plat', plat,
+             '--wheel-dir', out / 'native', raw_wheel], env=env)
+        wheel, = (out / 'native').glob('*.whl')
+        if plat not in wheel.stem.rsplit('-', 1)[1].split('.'):
+            raise RuntimeError(f'Repaired wheel lacks requested tag {plat}: {wheel.name}')
     check(pure, native=False)
     check(wheel, native=True)
     run([sys.executable, '-m', 'abi3audit', '--strict', wheel], env=env)
     expected = 'rust-nostd' if args.implementation == 'rust' else 'c'
-    pythons = find_pythons(args.versions)
+    pythons = args.python_executable or find_pythons(args.versions)
     report = verify(wheel, pythons, expected)
-    (out / 'abi3.json').write_text(json.dumps(report, indent=2) + '\n')
+    report['raw_wheel_sha256'] = raw_wheel_sha256
+    report['repair_linux'] = args.repair_linux
+    # Check final binary after repair. Build provenance describes the raw
+    # compiled payload; this report records the distributed payload.
+    if args.implementation == 'rust':
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix='progiter-final-native-') as directory:
+            with zipfile.ZipFile(wheel) as archive:
+                archive.extractall(directory)
+            footprint = describe(stable_binary(Path(directory) / 'progiter'))
+            check_platform_runtime(footprint, sys.platform)
+            report['final_footprint'] = footprint
+    report['installer_selection'] = []
     # Install the unchanged wheel through the package installer for every minor,
     # then run the kernel tests outside the original source tree. The installed
     # target layout also supports the tests' isolated -I -S subprocesses.
@@ -79,7 +114,16 @@ def main():
         run(['uv', 'venv', '--python', interpreter, venv], env=env)
         python = venv / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
         run(['uv', 'pip', 'install', '--python', python, 'pytest', 'rich'], env=env)
-        run(['uv', 'pip', 'install', '--python', python, '--no-deps', '--target', installed, wheel], env=env)
+        # Ask the installer to choose between the universal wheel and the
+        # platform wheel, rather than forcing the native artifact by path.
+        version_pin = pure.name.split('-')[1]
+        run(['uv', 'pip', 'install', '--python', python, '--no-deps', '--no-index',
+             '--find-links', pure.parent, '--find-links', wheel.parent,
+             '--target', installed, 'progiter==' + version_pin], env=env)
+        binary = stable_binary(installed / 'progiter')
+        if hashlib.sha256(binary.read_bytes()).hexdigest() != row['binary_sha256']:
+            raise RuntimeError('installer did not select the qualified native wheel')
+        report['installer_selection'].append({'python': version, 'binary_sha256': row['binary_sha256']})
         shutil.copytree(ROOT / 'tests', installed / 'tests', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
         log = out / ('parity-' + version + '.txt')
         cmd = [python, '-m', 'pytest', '-q', '-rs', '-o', 'addopts=',
@@ -89,6 +133,9 @@ def main():
                                   stdout=file, stderr=subprocess.STDOUT)
         print(log.read_text(encoding='utf-8', errors='replace'), flush=True)
         proc.check_returncode()
+    # A report is a success marker only after every parity run succeeds.
+    report['qualification'] = 'passed'
+    (out / 'abi3.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     print(f'Qualified {wheel.name} on {len(pythons)} interpreter(s)')
 
 

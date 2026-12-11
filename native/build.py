@@ -1,8 +1,9 @@
 """Build the maintained no_std ABI3 extension; invoked only on explicit opt-in.
 
-No runtime import depends on these helpers. Linux only until other targets are
-qualified. Never edit the Cargo cache or the source checkout; never replace a
-working extension with an unvalidated binary.
+No runtime import depends on these helpers. Native host builds only;
+new platforms require qualification before publication. Never edit the Cargo
+cache or the source checkout; never replace a working extension with an
+unvalidated binary.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ import sysconfig
 import tempfile
 
 from _progiter_ffi_prepare import prepare
-from _progiter_native_footprint import describe, check_minimal_runtime
+from _progiter_native_footprint import describe, check_platform_runtime
 
 ROOT = Path(__file__).resolve().parent
 
@@ -40,14 +41,33 @@ def build_environment():
     return env
 
 
+def platform_spec(platform_name):
+    # Cargo cdylib name and Python stable-ABI extension name.
+    if platform_name.startswith('linux'):
+        return 'lib_native.so', '_native.abi3.so', ('readelf',), '-linux-'
+    if platform_name == 'darwin':
+        return 'lib_native.dylib', '_native.abi3.so', ('otool', 'nm'), '-apple-darwin'
+    if platform_name == 'win32':
+        return '_native.dll', '_native.pyd', (), '-pc-windows-msvc'
+    raise RuntimeError(f'Unsupported Rust ABI3 host: {platform_name}; use the pure wheel')
+
+
 def check_platform():
-    if not sys.platform.startswith('linux'):
-        raise RuntimeError('Rust ABI3 qualification currently targets Linux; use PROGITER_BUILD_NATIVE=0 for the portable wheel or =c for the reference build')
+    spec = platform_spec(sys.platform)
     if sys.implementation.name != 'cpython' or sysconfig.get_config_var('Py_GIL_DISABLED'):
         raise RuntimeError('Rust ABI3 requires conventional CPython')
-    for tool in ('cargo', 'rustc', 'readelf'):
+    if sys.maxsize <= 2**32 or platform.machine().lower() not in {'x86_64', 'amd64', 'arm64', 'aarch64'}:
+        raise RuntimeError('Rust ABI3 qualification requires a 64-bit x86 or ARM host')
+    for tool in ('cargo', 'rustc', *spec[2]):
         if not shutil.which(tool):
             raise RuntimeError(f'Rust ABI3 build requires {tool}; use PROGITER_BUILD_NATIVE=0 for a compiler-free wheel')
+    return spec
+
+
+def check_host(host, machine, suffix):
+    expected = {'amd64': 'x86_64', 'arm64': 'aarch64'}.get(machine.lower(), machine.lower())
+    if host.split('-', 1)[0] != expected or suffix not in host:
+        raise RuntimeError(f'Rust host {host} does not match Python {machine}/{suffix}; no cross-compilation')
 
 
 def collect_licenses(metadata, destination):
@@ -93,18 +113,21 @@ assert s.count == 2**63 + 1
 
 
 def build(output, *, offline=False):
-    check_platform()
+    cargo_name, extension_name, _, host_suffix = check_platform()
     output = Path(output).resolve()
-    if output.name != '_native.abi3.so':
-        raise ValueError(f'expected Linux stable-ABI extension name, got {output.name}')
+    if output.name != extension_name:
+        raise ValueError(f'expected {extension_name}, got {output.name}')
     output.parent.mkdir(parents=True, exist_ok=True)
     env = build_environment()
     rustc = subprocess.check_output(['rustc', '-Vv'], env=env, text=True)
     host = next(line.split(': ', 1)[1] for line in rustc.splitlines() if line.startswith('host: '))
     # Explicit host target avoids an inherited cargo build.target and makes
     # the generated artifact location deterministic. No cross-compilation yet.
-    if '-linux-' not in host:
-        raise RuntimeError(f'not a Linux Rust host: {host}')
+    check_host(host, platform.machine(), host_suffix)
+    if host.endswith('-musl'):
+        # Rust musl targets default to a statically linked CRT; Python
+        # extensions are shared libraries, not standalone executables.
+        env['RUSTFLAGS'] = '-C target-feature=-crt-static'
     with tempfile.TemporaryDirectory(prefix='progiter-native-') as tmp:
         stage = Path(tmp)
         crate = stage / 'rust'
@@ -122,9 +145,13 @@ def build(output, *, offline=False):
         subprocess.run(command, cwd=crate, env=env, check=True)
         if sha(lock) != lock_hash:
             raise RuntimeError('Cargo changed the committed lockfile')
-        binary = target / host / 'release/lib_native.so'
+        built = target / host / 'release' / cargo_name
+        # Smoke under the actual extension suffix (dylib/dll are not
+        # recognized as Python extension suffixes by importlib).
+        binary = stage / extension_name
+        shutil.copy2(built, binary)
         footprint = describe(binary)
-        check_minimal_runtime(footprint)
+        check_platform_runtime(footprint, sys.platform)
         smoke(binary, env)
         metadata = json.loads(subprocess.check_output(
             ['cargo', 'metadata', '--format-version', '1', *common],

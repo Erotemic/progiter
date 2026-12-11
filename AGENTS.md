@@ -19,7 +19,7 @@ uv lock --check
 ```
 
 For a pure wheel use `uv build --wheel`; for the optional native wheel use
-`uv build --wheel -C native=rust` on supported Linux or `-C native=c` for
+`uv build --wheel -C native=rust` on a candidate native host or `-C native=c` for
 reference testing. `native/build_inplace.py --implementation rust` (or `c`)
 is the supported in-place helper. See [native/README.md](native/README.md) for
 ABI, dependency integrity, safety invariants, and prerequisites. Opt-in

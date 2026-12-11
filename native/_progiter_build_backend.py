@@ -136,8 +136,8 @@ class Backend(_BuildMetaBackend):
         if backend != 'none':
             if sys.implementation.name != 'cpython' or sysconfig.get_config_var('Py_GIL_DISABLED'):
                 raise RuntimeError('native builds require conventional CPython')
-            if backend == 'rust' and not sys.platform.startswith('linux'):
-                raise RuntimeError('Rust ABI3 is currently qualified only on Linux; use a pure wheel or the C reference')
+            if backend == 'rust' and not (sys.platform.startswith('linux') or sys.platform in {'darwin', 'win32'}):
+                raise RuntimeError('Rust ABI3 host is unsupported; use a pure wheel or the C reference')
             extensions = [Extension(
                 'progiter._native', ['progiter/_native_src/kernel.c'] if backend == 'c' else [],
                 define_macros=[('Py_LIMITED_API', '0x030A0000')], py_limited_api=True,

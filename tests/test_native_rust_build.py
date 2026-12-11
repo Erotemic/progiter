@@ -202,3 +202,51 @@ def test_rust_wheel_switch_real(tmp_path):
     if os.environ.get('PROGITER_TEST_RUST_BUILD') != '1':
         pytest.skip('opt in to real Rust/C compilation with PROGITER_TEST_RUST_BUILD=1')
     wheel_switch(tmp_path, real=True)
+
+
+@pytest.mark.parametrize('platform_name, cargo_name, extension, machine, host', [
+    ('linux', 'lib_native.so', '_native.abi3.so', 'x86_64', 'x86_64-unknown-linux-gnu'),
+    ('linux', 'lib_native.so', '_native.abi3.so', 'aarch64', 'aarch64-unknown-linux-musl'),
+    ('darwin', 'lib_native.dylib', '_native.abi3.so', 'arm64', 'aarch64-apple-darwin'),
+    ('win32', '_native.dll', '_native.pyd', 'AMD64', 'x86_64-pc-windows-msvc'),
+])
+def test_native_platform_names(native_tools, platform_name, cargo_name, extension, machine, host):
+    build, _ = native_tools
+    spec = build.platform_spec(platform_name)
+    assert spec[:2] == (cargo_name, extension)
+    build.check_host(host, machine, spec[3])
+    with pytest.raises(RuntimeError, match='does not match'):
+        build.check_host(host, 'i686', spec[3])
+
+
+def test_platform_runtime_dependencies(native_tools):
+    from _progiter_native_footprint import check_platform_runtime
+    check_platform_runtime({'macho': {'needed': ['/usr/lib/libSystem.B.dylib'],
+                                       'dynamic_imports': ['_PyIter_Next']}}, 'darwin')
+    with pytest.raises(ValueError, match='Mach-O dependency'):
+        check_platform_runtime({'macho': {'needed': ['/Library/Python.framework/Versions/3.10/Python'],
+                                           'dynamic_imports': []}}, 'darwin')
+    check_platform_runtime({'pe': {'needed': ['python3.dll', 'kernel32.dll']}}, 'win32')
+    for deps in [['python310.dll'], ['python3.dll', 'python313.dll'], ['kernel32.dll']]:
+        with pytest.raises(ValueError, match='stable python3.dll'):
+            check_platform_runtime({'pe': {'needed': deps}}, 'win32')
+
+
+def test_pe_import_directory(native_tools):
+    import struct
+    from _progiter_native_footprint import pe_imports
+    image = bytearray(1024)
+    image[:2] = b'MZ'
+    struct.pack_into('<I', image, 0x3c, 0x80)
+    image[0x80:0x84] = b'PE\0\0'
+    struct.pack_into('<HHIIIHH', image, 0x84, 0x8664, 1, 0, 0, 0, 240, 0)
+    optional = 0x98
+    struct.pack_into('<H', image, optional, 0x20b)
+    struct.pack_into('<I', image, optional + 108, 16)
+    struct.pack_into('<II', image, optional + 120, 0x1000, 40)
+    struct.pack_into('<IIII', image, optional + 240 + 8, 512, 0x1000, 512, 512)
+    struct.pack_into('<IIIII', image, 512, 0x1100, 0, 0, 0x1080, 0x1100)
+    image[640:652] = b'PYTHON3.DLL\0'
+    assert pe_imports(image) == ['python3.dll']
+    with pytest.raises(ValueError, match='unmapped|truncated'):
+        pe_imports(image[:520])
