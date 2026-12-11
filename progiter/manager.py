@@ -302,7 +302,8 @@ class ManagedProgIter(ProgIter[_T]):
     def begin(self: _MP) -> _MP:
         if self.enabled and not self.finished and self.manager is not None:
             self.manager._register_progiter(self)
-        return super().begin()
+        super().begin()
+        return self
 
     def _scheduled_display(self) -> None:
         if self.refresh_policy == 'manual':

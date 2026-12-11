@@ -60,7 +60,7 @@ the developer Rust controls reference it, rather than maintaining forks.
 
 ## Distribution and qualification
 
-PEP 621 metadata, dependency declarations, and the PEP 517 backend are declared in `pyproject.toml`. Legacy requirements files are retained for older developer scripts, not read by the build backend.
+PEP 621 metadata, dependency declarations, and the PEP 517 backend are declared in `pyproject.toml`. Legacy dependency declaration files have been removed; generated CI lock exports remain in `requirements/locks/` and are not read by the build backend.
 The in-tree backend adapts setuptools' build hooks; no `setup.py` is needed.
 `-C native=rust` (or `c` / `none`) overrides the legacy environment variable.
 Use a pure editable install plus the developer in-place helper if needed;
@@ -77,5 +77,8 @@ files. Review Rust toolchain notices and final distribution obligations before
 publishing. Native qualification runs through Xcookie-generated checks.yml and does not publish. The production
 Rust wheel path is Linux-only for now; Windows/macOS, Linux ARM64, portable
 manylinux/musllinux tags, sanitizers, and subinterpreter testing remain gates.
-The measured M10c binary is qualified on CPython 3.10--3.14 on Linux x86-64;
-this refactor must pass fresh wheel and performance tests before adoption.
+The measured M10c experiment passed CPython 3.10--3.14 on Linux x86-64.
+At the green revision `0a33052`, SourceChecks also qualified the maintained
+Linux Rust wheel and C reference wheels on Linux, macOS, and Windows across
+3.10--3.14. Final release-candidate performance, native 3.15, Rust portability,
+and the other gates above remain outstanding. See the [active roadmap](../docs/planning/roadmap.md).

@@ -1,4 +1,3 @@
-include requirements/*.txt
 include progiter/quickstart.rst
 include progiter/py.typed
 

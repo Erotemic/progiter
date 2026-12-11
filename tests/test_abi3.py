@@ -91,7 +91,7 @@ def test_dirty_wheel_builds(tmp_path, native):
     source.mkdir()
     for name in ('pyproject.toml', 'README.rst', 'LICENSE', 'MANIFEST.in'):
         shutil.copy2(root / name, source / name)
-    for name in ('progiter', 'requirements', 'native'):
+    for name in ('progiter', 'native'):
         shutil.copytree(root / name, source / name, ignore=shutil.ignore_patterns(
             '__pycache__', '*.so', '*.pyd', '*.pyc', 'vendor', 'target', '_native_licenses'))
     stale_names = ('_native.cpython-313-x86_64-linux-gnu.so',

@@ -165,7 +165,7 @@ class _TQDMCompat(object):
     """
 
     desc: str | None
-
+    total: int | None  # Unknown totals are valid, including before reset().
 
     @classmethod
     def write(cls, s: str, file: Any | None = None, end: str = '\n', nolock: bool = False) -> None:
@@ -928,7 +928,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
              100.00% 2/2...processesing num 200
         """
         if callable(extra):
-            self._extra_fn = cast(Callable[[], Any], extra)
+            self._extra_fn = extra
         else:
             self._extra_fn = None
         self.extra = extra
@@ -1534,7 +1534,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             else:
                 total = self.total
                 assert total is not None
-                n_chrs = int(floor(log10(float(total))) + 1)
+                n_chrs = floor(log10(float(total))) + 1
 
         if self.chunksize and not length_unknown:
             msg_body = [

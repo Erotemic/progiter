@@ -16,9 +16,7 @@ Example:
     >>> assert prog.n == 3 and prog.status == 'completed'
 """
 
-__autogen__ = """
-mkinit ~/code/progiter/progiter/__init__.py -w
-"""
+# Public exports are maintained explicitly to preserve lazy manager loading.
 
 __version__ = '2.1.0'
 from progiter import progiter

@@ -18,18 +18,16 @@ Install with ``pip install progiter``. ProgIter does not start a background
 thread; the optional Rich manager backend provides live presentation when
 requested or selected by the historical automatic backend policy.
 
-The core works without a compiler. Optional native acceleration is an
-experimental build-time opt-in, loaded only for eligible synchronous runs.
-Set ``PROGITER_DISABLE_NATIVE=1`` to force the portable Python implementation.
-There are no API changes or mandatory dependencies. See the development
-performance notes in ``docs/planning/progiter_3_native_integration.md``.
-Native builds target the CPython 3.10 stable ABI (``cp310-abi3``); the
-compiler-free wheel and pure-Python fallback remain available. The maintained
-Rust ``no_std`` accelerator is available as a Linux qualification build with
-``PROGITER_BUILD_NATIVE=rust``; the independent C reference uses
-``PROGITER_BUILD_NATIVE=c`` (``=1`` remains a legacy C alias). See
-``native/README.md`` for build requirements, safety policy, and qualification.
-No native wheel publication is enabled by this development step.
+The core works without a compiler. Optional native acceleration is loaded
+only for eligible synchronous runs. Set ``PROGITER_DISABLE_NATIVE=1`` to
+force the portable Python implementation. The ordinary PyPI release policy
+remains pure Python; the Rust ``no_std`` accelerator is an explicit Linux
+qualification build targeting CPython's stable ABI (``cp310-abi3``). The
+independent C kernel is retained for comparison. See the
+`native build notes <https://github.com/Erotemic/progiter/blob/main/native/README.md>`_
+for build requirements and safety policy, and the
+`performance report <https://github.com/Erotemic/progiter/blob/main/docs/performance.md>`_
+for measured results and reproduction commands.
 
 Progress for logs and coding agents
 -----------------------------------
@@ -199,19 +197,13 @@ are distinct and generally kept in sync.
 .. _ubelt: https://github.com/Erotemic/ubelt
 
 
-.. |Travis| image:: https://img.shields.io/travis/Erotemic/progiter/master.svg?label=Travis%20CI
-   :target: https://travis-ci.org/Erotemic/progiter?branch=master
-.. |Codecov| image:: https://codecov.io/github/Erotemic/progiter/badge.svg?branch=master&service=github
-   :target: https://codecov.io/github/Erotemic/progiter?branch=master
-.. |Appveyor| image:: https://ci.appveyor.com/api/projects/status/github/Erotemic/progiter?branch=master&svg=True
-   :target: https://ci.appveyor.com/project/Erotemic/progiter/branch/master
+.. |Codecov| image:: https://codecov.io/github/Erotemic/progiter/badge.svg?branch=main&service=github
+   :target: https://codecov.io/github/Erotemic/progiter?branch=main
 .. |Pypi| image:: https://img.shields.io/pypi/v/progiter.svg
-   :target: https://pypi.python.org/pypi/progiter
+   :target: https://pypi.org/project/progiter/
 .. |Downloads| image:: https://img.shields.io/pypi/dm/progiter.svg
    :target: https://pypistats.org/packages/progiter
-.. |CircleCI| image:: https://circleci.com/gh/Erotemic/progiter.svg?style=svg
-    :target: https://circleci.com/gh/Erotemic/progiter
 .. |ReadTheDocs| image:: https://readthedocs.org/projects/progiter/badge/?version=latest
-    :target: http://progiter.readthedocs.io/en/latest/
+    :target: https://progiter.readthedocs.io/en/latest/
 .. |GithubActions| image:: https://github.com/Erotemic/progiter/actions/workflows/tests.yml/badge.svg?branch=main
     :target: https://github.com/Erotemic/progiter/actions?query=branch%3Amain

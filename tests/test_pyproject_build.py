@@ -67,7 +67,7 @@ def test_pep517_metadata_and_frontend(tmp_path):
     source.mkdir()
     for name in ('pyproject.toml', 'README.rst', 'LICENSE', 'MANIFEST.in'):
         shutil.copy2(ROOT / name, source / name)
-    for name in ('progiter', 'requirements', 'native'):
+    for name in ('progiter', 'native'):
         shutil.copytree(ROOT / name, source / name, ignore=shutil.ignore_patterns(
             '__pycache__', '*.so', '*.pyd', '*.pyc', 'vendor', 'target', '_native_licenses'))
     assert not (source / 'setup.py').exists()

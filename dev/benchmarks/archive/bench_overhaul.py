@@ -1,6 +1,6 @@
 """Repeatable empty-loop baseline; run from the checkout root.
 
-    python dev/benchmarks/bench_overhaul.py --items 1000000 --repeat 7
+    python dev/benchmarks/archive/bench_overhaul.py --items 1000000 --repeat 7
 
 Optional competitors are included only when installed. Refresh policies are
 not equivalent, so these results describe workloads, not a universal ranking.
@@ -17,7 +17,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from progiter import ProgIter, ProgressManager, __version__  # noqa: E402
 
 

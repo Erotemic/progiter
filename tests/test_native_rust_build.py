@@ -126,7 +126,7 @@ def copy_source(source):
     source.mkdir()
     for name in ('pyproject.toml', 'README.rst', 'LICENSE', 'MANIFEST.in'):
         shutil.copy2(ROOT / name, source / name)
-    for name in ('progiter', 'requirements', 'native'):
+    for name in ('progiter', 'native'):
         shutil.copytree(ROOT / name, source / name, ignore=shutil.ignore_patterns(
             '__pycache__', '*.so', '*.pyd', '*.pyc', 'target', 'vendor', '_native_licenses'))
 

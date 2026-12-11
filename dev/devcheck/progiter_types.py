@@ -14,6 +14,7 @@ def consumer() -> None:
     assert_type(task, ProgIter[str])
     assert_type(iter(task), Iterator[str])
     assert_type(task.snapshot(), ProgressSnapshot)
+    assert_type(task.total, int | None)
     with task as running:
         assert_type(running, ProgIter[str])
         for item in running:
@@ -25,6 +26,7 @@ def consumer() -> None:
         assert_type(pm([1.0]), ManagedProgIter[float])
         with pm.progiter([True]) as managed:
             assert_type(managed, ManagedProgIter[bool])
+            assert_type(managed.begin(), ManagedProgIter[bool])
             assert_type(iter(managed), Iterator[bool])
     # A manual task has no item type to infer.
     with ProgIter[object](total=3) as manual:

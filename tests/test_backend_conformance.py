@@ -48,7 +48,7 @@ def test_manual_contract(factory):
         assert active is prog
         clock.now = 2
         prog.update(4)
-        prog.begin()
+        assert prog.begin() is prog
         assert prog.n == 6
         snap = prog._snapshot()
         assert (snap.status, snap.completed, snap.rate, snap.elapsed, snap.eta) == ('running', 6, 2, 2, 2)
