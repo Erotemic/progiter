@@ -132,6 +132,15 @@ Review each pinned API before implementing the adapter. In particular, Click
 and other libraries can suppress output on non-TTY streams; that is part of
 the default-policy comparison, not a zero-cost reporting win.
 
+Implementation note after `65bcaad`: `bench_defaults.py` provides an initial
+actual-default CLI track with interleaved variant rounds, per-competitor
+interpreter selection, real PTYs and raw stdout/stderr. It covers known-size
+range/list and empty/arithmetic loops, not the full matched-service or
+long-running workload matrix. See [evaluation](../evaluation.md) for commands
+and the [readiness ledger](release_readiness.md) for executed tests and
+remaining adapter qualification. Keep the unchecked items below open until
+real measurements and the specified acceptance checks are available.
+
 ## 3. Two benchmark tracks, not a single leaderboard
 
 **A. Default user experience.** Use each library's normal documented

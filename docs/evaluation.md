@@ -62,6 +62,117 @@ For a quick screening pass use `--items 20000 --repeat 3 --cold-repeat 2
 Record CPU affinity/frequency policy, Python version, compiler flags and
 other workload conditions when interpreting the reference-machine report.
 
+## Default-service competitor comparison
+
+`bench_defaults.py` complements, rather than replaces, `bench_release.py`.
+It times canonical iterator construction, consumption and cleanup, using each
+library's actual default CLI output policy. The existing `bench_release.py`
+known-total StringIO workload remains a distinct, explicitly reporting screen.
+No claim of equal refresh, lifecycle, or output quality follows from the
+new default comparison. Progressbar2 4.7.1 is pinned to the source underlying
+its advertised benchmark; its public shortcut selects the lean renderer and
+its actual iterator type is checked at first yield, including every timed
+pair. The `progressbar2` variant refuses environments with `speedups`
+installed; the `progressbar2-fast` variant refuses a fallback or an
+uncompiled accelerator. Do not use `PROGRESSBAR_DISABLE_FASTPATH` to obtain
+the pure result: that changes the renderer and the integer update gate too.
+
+Example setup on the primary quiet Linux host (same interpreter build for
+all environments; all dependencies remain developer-only):
+
+```bash
+out="$HOME/progiter-benchmarks/defaults-$(hostname)-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$out"/{v2,pre,pure,c,locks}
+py="$(command -v python)"
+git archive v2.0.0 | tar -x -C "$out/v2"
+git archive adab5fb43922 | tar -x -C "$out/pre"
+uv build --wheel -C native=none --out-dir "$out/pure"
+uv build --wheel -C native=c --out-dir "$out/c"
+printf '%s\n' tqdm rich alive-progress click progress fastprogress > "$out/locks/general.in"
+printf '%s\n' 'progressbar2==4.7.1' > "$out/locks/pb2.in"
+printf '%s\n' 'progressbar2[fast]==4.7.1' > "$out/locks/pb2-fast.in"
+for env in general pb2 pb2-fast; do
+    uv venv --python "$py" "$out/$env"
+    uv pip compile --generate-hashes --python "$out/$env/bin/python" \
+        "$out/locks/$env.in" -o "$out/locks/$env.txt"
+    uv pip sync --require-hashes --python "$out/$env/bin/python" "$out/locks/$env.txt"
+done
+```
+
+Review the resolved versions (including `speedups`) and archive the lockfiles
+and exact downloaded wheel/sdist files and hashes for release measurements.
+`uv pip sync` must not install `speedups` in the pure Progressbar2 environment.
+If an adapter cannot execute a pinned library/version, preserve its failed
+trial diagnostics, repair the adapter or document the unsupported cell;
+never silently replace that implementation with a fallback. For the independent
+Rust variant set `rust_wheel` to the actual reviewed qualification wheel for
+this host, not the C reference or an old research binary.
+
+```bash
+extra=()
+if [[ -n "${rust_wheel:-}" ]]; then
+    extra+=(--artifact "rust:rust-nostd=$rust_wheel")
+fi
+for session in 1 2 3; do
+    python dev/benchmarks/bench_defaults.py run \
+        --artifact "v2:historical=$out/v2" \
+        --artifact "pre:historical=$out/pre" \
+        --artifact "pure:python=$(echo "$out"/pure/*.whl)" \
+        --artifact "c:c=$(echo "$out"/c/*.whl)" "${extra[@]}" \
+        --competitor progressbar2 --competitor-python "progressbar2=$out/pb2/bin/python" \
+        --competitor progressbar2-fast --competitor-python "progressbar2-fast=$out/pb2-fast/bin/python" \
+        --competitor tqdm --competitor-python "tqdm=$out/general/bin/python" \
+        --competitor rich --competitor-python "rich=$out/general/bin/python" \
+        --competitor alive-progress --competitor-python "alive-progress=$out/general/bin/python" \
+        --competitor click --competitor-python "click=$out/general/bin/python" \
+        --competitor progress --competitor-python "progress=$out/general/bin/python" \
+        --competitor fastprogress --competitor-python "fastprogress=$out/general/bin/python" \
+        --sink file pty --source range list --body empty arithmetic \
+        --items 1000000 --rounds 9 --warmup 1 --seed "$((42 + session))" \
+        --output "$out/defaults-$session"
+done
+```
+
+Run a small screen first (e.g. 20,000 items, one round, range/empty). The
+controller validates exact order and length in separate untimed workers, then
+interleaves all variant/cell pairs in randomized rounds. Each timed pair
+runs in a fresh process with its selected interpreter and randomized
+bare/wrapped order; `--warmup 1` runs one untimed pair in that process, and
+`--warmup 0` includes first-use initialization. Native selection is checked
+at the first yield, outside the measured interval. Wall and process CPU time
+include construction and scope cleanup; imports, input construction, warmup,
+and selection checks are excluded. There is no per-item adapter wrapper.
+
+Both streams are redirected to distinct files or to distinct 80x24 PTYs
+continuously drained by controller-side threads (the controller CPU is not
+included in worker CPU time). The PTY is a real TTY, not a terminal emulator.
+PTY line discipline can expand newline bytes. Output bytes, CR/LF, escapes,
+non-whitespace bytes and raw SHA-256 are recorded separately for both streams.
+The raw files retain startup/warmup output and a binary boundary marker;
+reported capture metrics begin after the marker and include any shutdown
+output. Inspect the raw files before interpreting nonzero bytes as useful
+progress (e.g. Click can emit only a newline in a redirected file). Counts
+of active Python threads before/after are not a peak-thread measurement.
+Package versions and actual native binary hashes are recorded per trial.
+`report.json` is written only on successful completion; partial raw trial
+results and failures remain in the output directory. Use a new directory
+for reruns. Disk use can be large for libraries that redraw frequently.
+
+The first default-service track covers known-size range/list, not genuinely
+unknown totals, manual updates, long-running ETA/freshness or matched
+observation service. It does not replace cold-import, memory, scheduler or
+output-budget measurements. The newly added adapter cases for optional
+packages must be tested against installed packages before using their results.
+Reproduce the upstream Progressbar2 benchmark separately by checking out
+`a4aba25bb37f3fd35573ab1426f26defb5aa374f` of
+`https://github.com/wolph/python-progressbar`, installing its benchmark-only
+requirements in a clean environment, and running `python benchmarks/bench.py`
+without modification; preserve its source, dependencies and raw output. Its
+pure case uses a targeted private accelerator override within its own suite;
+ours uses separate environments. Neither is a comparison at equivalent
+clock-observation semantics. See the [competitive evaluation plan](planning/competitive_evaluation.md)
+for remaining workload and matched-service closure.
+
 ## Coding-agent conformance
 
 The existing v4 corpus contains 13 executable tasks, of which eight are

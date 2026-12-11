@@ -35,14 +35,52 @@ items complete only after the named acceptance test or review is actually done.
   testing missing tools and add separate unsupported-host cases. Preserve
   the production host guard; do not just broaden the assertion or skip
   Windows. Rerun all source and ordinary CI jobs after the repair.
-- [ ] Commit/verify the M14 developer overlay if not already committed locally.
-  The benchmark and agent campaign scripts were delivered and used, but the
-  observed remote PR head predates them. Initial local targeted benchmark
-  tests and reference oracles passed; full suite after M14 not yet established.
+- [x] M14 developer overlay committed in `0bbff75` in the uploaded source
+  snapshot at `65bcaad`. Remote CI at that head still needs verification.
+  Local full-suite evidence below excludes xdoctest and opt-in native builds.
 - [ ] Recover complete toothbrush M14 JSON, identify versions and benchmark
   settings, label under-load data as screening and perform quiet matched
   reruns before labeling regressions. No current release-wheel Rust timings
   or actual model scores have been supplied in the current review.
+
+### Local closure pass after 65bcaad
+
+- The missing-tool fixture now uses internally consistent module-local host
+  facts for Linux x86/ARM, macOS ARM and Windows AMD64. Separate tests reject
+  32-bit, unsupported machine/OS, PyPy and free-threaded hosts before tool
+  lookup. Production native host policy is unchanged. Do not mark the remote
+  PurePyCI blocker closed until the repaired head passes on Windows.
+- Added `dev/benchmarks/bench_defaults.py` and deterministic regression tests.
+  Default CLI file/PTY measurements and randomized interleaved rounds are
+  separate from the existing StringIO screening harness. The new adapter set
+  includes all named primary rivals; Progressbar2 4.7.1 pure and fast require
+  separate verified environments. Actual Progressbar2, alive-progress,
+  progress and fastprogress execution remains unverified in this environment.
+  The default-service track is not a matched-observation benchmark.
+- Local validation on Linux x86_64, CPython 3.13.5: before the patch,
+  `python -m pytest -o addopts='' -q tests` passed 517 tests, skipped 92.
+  After the patch, the native fixture and benchmark regression files passed
+  24 tests, skipped 2 (opt-in builds). A subsequent full-suite run did not
+  finish within the execution limit; do not treat the baseline as a new
+  full-suite pass. xdoctest and Rust tooling were unavailable. All 13
+  hand-written reference oracles passed again (not actual model results).
+- Built a pure wheel (70,515 bytes), a developer C `cp310-abi3` Linux wheel
+  (91,676 bytes), and sdist; rebuilt a pure wheel from the sdist and checked
+  its tags and contents. Both initial wheels installed offline without
+  dependencies into distinct clean CPython 3.13.5 venvs. Confirmed lazy
+  manager/native imports, exact 20,000-item iteration, final count/status,
+  native selection in the C wheel, and Python fallback when disabled.
+  The installed pure quickstart CLI ran. This is local build/smoke evidence,
+  not strict ABI audit, all-interpreter qualification, or Rust evidence.
+- Completed a one-round, 20,000-item default-service screen on actual v2,
+  pre-overhaul, pure and C artifacts, plus tqdm 4.67.3, Rich 15.0.0 and
+  Click 8.1.8, with redirected files and real PTYs. Exact parity passed.
+  A larger million-item run exceeded the execution limit. No quiet-machine
+  release estimates follow from the small screen. Rust and the other
+  competitors are still unmeasured. Retain the separate raw evidence bundle.
+- See [evaluation protocol](../evaluation.md) for exact commands and the
+  evidence still required. No performance claims or native publication
+  decisions have been made on the basis of these changes.
 
 ## 2. M12 closure: correctness, API and compatibility (P0)
 

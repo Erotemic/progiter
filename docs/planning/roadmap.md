@@ -37,8 +37,9 @@ passed **13/13**, including all new Rust platform jobs. Ordinary
 passed 23/32 jobs; the nine failed Windows CPython jobs all report the same
 missing-build-tool regression test failure. Do not call this revision green.
 The development version is still 2.1.0. Native release routing is disabled.
-The M14 evaluation overlay was delivered and used locally, but was not part of
-the observed pushed revision. The user-provided toothbrush screening table was
+The M14 evaluation overlay is committed locally in `0bbff75`; the
+comprehensive release plan is committed in `65bcaad`. Neither was part of
+the previously observed pushed revision. The user-provided toothbrush screening table was
 collected under load and lacks its full raw report in the review context.
 
 | Milestone | State | Remaining closure work |

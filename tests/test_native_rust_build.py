@@ -113,13 +113,52 @@ def test_build_env_and_license_files(native_tools, monkeypatch, tmp_path):
         build.collect_licenses(metadata, tmp_path / 'other-notices')
 
 
-def test_rust_build_tool_missing(native_tools, monkeypatch, tmp_path):
+def mock_native_host(build, monkeypatch, *, platform_name='linux', machine='x86_64',
+                     maxsize=2**63 - 1, implementation='cpython', free_threaded=False):
+    # Replace the module-local dependencies rather than mutating the actual
+    # interpreter/platform. All host inputs must agree even on 32-bit Windows.
+    from types import SimpleNamespace
+    monkeypatch.setattr(build, 'sys', SimpleNamespace(
+        platform=platform_name, maxsize=maxsize,
+        implementation=SimpleNamespace(name=implementation)))
+    monkeypatch.setattr(build, 'platform', SimpleNamespace(machine=lambda: machine))
+    monkeypatch.setattr(build, 'sysconfig', SimpleNamespace(
+        get_config_var=lambda key: free_threaded if key == 'Py_GIL_DISABLED' else None))
+
+
+@pytest.mark.parametrize('platform_name,machine', [
+    ('linux', 'x86_64'), ('linux', 'aarch64'),
+    ('darwin', 'arm64'), ('win32', 'AMD64'),
+])
+def test_rust_build_tool_missing(native_tools, monkeypatch, tmp_path, platform_name, machine):
     build, _ = native_tools
-    monkeypatch.setattr(build.sys, 'platform', 'linux')
+    mock_native_host(build, monkeypatch, platform_name=platform_name, machine=machine)
     monkeypatch.setattr(build.shutil, 'which', lambda name: None)
-    with pytest.raises(RuntimeError, match='requires cargo|conventional CPython'):
-        build.build(tmp_path / '_native.abi3.so')
-    assert not (tmp_path / '_native.abi3.so').exists()
+    output = tmp_path / build.platform_spec(platform_name)[1]
+    with pytest.raises(RuntimeError, match='requires cargo'):
+        build.build(output)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize('host,reason', [
+    ({'machine': 'i686'}, 'requires a 64-bit x86 or ARM host'),
+    ({'maxsize': 2**31 - 1}, 'requires a 64-bit x86 or ARM host'),
+    ({'implementation': 'pypy'}, 'requires conventional CPython'),
+    ({'free_threaded': True}, 'requires conventional CPython'),
+    ({'platform_name': 'freebsd'}, 'Unsupported Rust ABI3 host'),
+])
+def test_rust_build_unsupported_host(native_tools, monkeypatch, tmp_path, host, reason):
+    build, _ = native_tools
+    mock_native_host(build, monkeypatch, **host)
+
+    def unexpected_tool_probe(name):
+        pytest.fail(f'Unsupported host should fail before probing {name}')
+
+    monkeypatch.setattr(build.shutil, 'which', unexpected_tool_probe)
+    output = tmp_path / '_native.abi3.so'
+    with pytest.raises(RuntimeError, match=reason):
+        build.build(output)
+    assert not output.exists()
 
 
 def copy_source(source):
