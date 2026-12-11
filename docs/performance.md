@@ -73,9 +73,8 @@ compiler profile, import latency, and platform alongside the workload data.
 
 ## Remaining comparative evaluation
 
-M14 will compare the final release candidate to the pre-overhaul tree and
+The [M14 evaluation protocol](evaluation.md) and `bench_release.py` compare the final release candidate to the pre-overhaul tree and
 released 2.0, the pure Python/Rust/C paths, tqdm, and Rich. Compare overhead,
 startup, memory, output bytes/records, and estimator responsiveness separately.
 Preserve both raw observations and compact summaries; an isolated microbenchmark
-is not proof of an end-to-end performance advantage. No actual model usability
-scores or final release performance claims have been established yet.
+is not proof of an end-to-end performance advantage. The reference-oracle and screening runs are not actual model usability scores or final release performance claims. The full reference-machine campaign remains outstanding.

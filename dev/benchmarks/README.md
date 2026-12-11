@@ -6,6 +6,8 @@ no installed ProgIter API depends on them.
 
 | Maintained entry point | Purpose |
 | --- | --- |
+| `bench_release.py run/show` | M14 artifact-level paired comparison; see [evaluation protocol](../../docs/evaluation.md). |
+| `agent_campaign.py` | Prepare exact prompts, collect model answers, and explicitly score trusted candidates. |
 | `bench_import.py` | Fresh-process package import and manager access costs. |
 | `bench_perf.py run/show/compare` | Paired runtime/competitor comparison; use `--no-candidates` for the maintained package comparison. |
 | `bench_kernel.py` | Integrated native versus Python/kernel comparison, binary identity and cold/warm measurements. |
