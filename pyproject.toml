@@ -1,32 +1,294 @@
 [build-system]
-requires = [ "setuptools>=41.0.1",]
-build-backend = "setuptools.build_meta"
+build-backend = "_progiter_build_backend"
+requires = [
+  "setuptools>=77,<83",
+]
+backend-path = [
+  "native",
+]
+
+[project]
+name = "progiter"
+description = "A single-threaded alternative to tqdm."
+readme = "README.rst"
+license = "Apache-2.0"
+license-files = [
+  "LICENSE",
+]
+authors = [ { name = "Jon Crall", email = "erotemic@gmail.com" } ]
+requires-python = ">=3.10"
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+  "Topic :: Utilities",
+]
+dynamic = [
+  "version",
+]
+dependencies = []
+optional-dependencies.docs = [
+  "myst-parser>=0.18.0",
+  "pygments>=2.9.0",
+  "sphinx>=5.0.1",
+  "sphinx-autoapi>=1.8.4",
+  "sphinx-autobuild>=2021.3.14",
+  "sphinx-reredirects>=0.0.1",
+  "sphinx-rtd-theme>=1.0.0",
+  "sphinxcontrib-napoleon>=0.7",
+]
+optional-dependencies.optional = [
+  "rich>=12.3.0",
+]
+optional-dependencies.tests = [
+  "pytest<=4.6.11,>=4.6.0; python_version<'2.8.0' and python_version>='2.7.0'",
+  "pytest<=4.6.11,>=4.6.0; python_version<'3.5.0' and python_version>='3.4.0'",
+  "pytest<=6.1.2,>=4.6.0; python_version<'3.6.0' and python_version>='3.5.0'",
+  "pytest>=4.6.0; python_version<'3.7.0' and python_version>='3.6.0'",
+  "pytest>=4.6.0; python_version<'3.10.0' and python_version>='3.7.0'",
+  "pytest>=6.2.5; python_version>='3.10.0'",
+  "pytest-cov>=2.8.1; python_version<'2.8.0' and python_version>='2.7.0'",
+  "pytest-cov>=2.8.1; python_version<'3.5.0' and python_version>='3.4.0'",
+  "pytest-cov>=2.9.0; python_version<'3.6.0' and python_version>='3.5.0'",
+  "pytest-cov>=3.0.0; python_version>='3.6.0'",
+  "typing>=3.7.4; python_version<='3.4'",
+  "xdoctest>=1.1.0",
+]
+urls.Homepage = "https://github.com/Erotemic/progiter"
+
+[tool.setuptools]
+include-package-data = true
+dynamic.version.attr = "progiter.__version__"
+exclude-package-data.progiter = [
+  "_native*.so",
+  "_native*.pyd",
+  "_native_licenses/*",
+  "_native_licenses/**/*",
+]
+package-data.progiter = [
+  "quickstart.rst",
+  "py.typed",
+]
+package-data."*" = [
+  "requirements/*.txt",
+]
+packages.find.where = [
+  ".",
+]
+packages.find.include = [
+  "progiter*",
+]
+packages.find.exclude = [
+  "progiter._native_licenses*",
+]
+
+[tool.uv]
+exclude-newer = "2026-06-23T04:00:00Z"
 
 [tool.mypy]
 ignore_missing_imports = true
 
+[tool.pytest]
+ini_options.addopts = "-p no:doctest --xdoctest --xdoctest-style=google --ignore-glob=dev --ignore-glob=docs"
+ini_options.norecursedirs = ".git ignore build __pycache__ dev _skbuild docs"
+ini_options.filterwarnings = [
+  "default",
+  "ignore:.*No cfgstr given in Cacher constructor or call.*:Warning",
+  "ignore:.*Define the __nice__ method for.*:Warning",
+  "ignore:.*private pytest class or function.*:Warning",
+]
+
+[tool.coverage]
+run.branch = true
+report.exclude_lines = [
+  ".*  # nocover",
+  ".*  # pragma: no cover",
+  ".*if six.PY2:",
+  "^ *pass *$",
+  "^ *raise",
+  "def __repr__",
+  "if __name__ == .__main__.:",
+  "if _debug:",
+  "if 0:",
+  "if trace is not None",
+  "pragma: no cover",
+  "raise AssertionError",
+  "raise NotImplementedError",
+  "verbose = .*",
+]
+report.omit = [
+  "progiter/__main__.py",
+]
+
 [tool.xcookie]
-tags = [ "erotemic", "github", "purepy",]
+tags = [
+  "erotemic",
+  "github",
+  "purepy",
+]
 mod_name = "progiter"
 repo_name = "progiter"
 rel_mod_parent_dpath = "."
-os = [ "all", "linux", "osx", "win",]
-min_python = 3.6
+os = [
+  "linux",
+  "osx",
+  "win",
+]
+min_python = "3.10"
 version = "{mod_dpath}/__init__.py::__version__"
 author = "Jon Crall"
 author_email = "erotemic@gmail.com"
 description = "A single-threaded alternative to tqdm."
 license = "Apache 2"
 dev_status = "stable"
+url = "https://github.com/Erotemic/progiter"
+use_setup_py = false
+use_pyproject_requirements = true
+workspace_members = []
+workspace_sync_versions = false
+ci_source_checks.c-linux.name = "C ABI3 reference (Linux)"
+ci_source_checks.c-linux.python_version = "3.10"
+ci_source_checks.c-linux.runner = "ubuntu-latest"
+ci_source_checks.c-linux.setup_commands = [
+  "python -m pip install 'setuptools>=77,<83' uv abi3audit",
+]
+ci_source_checks.c-linux.commands = [
+  """\
+  python dev/ci/qualify_native.py --implementation c --output-dir wheelhouse/qualification/c-linux --versions 3.10 \
+  3.11 3.12 3.13 3.14 3.15\
+  """,
+]
+ci_source_checks.c-linux.artifact_paths = [
+  "wheelhouse/qualification/c-linux/native/*.whl",
+  "wheelhouse/qualification/c-linux/abi3.json",
+  "wheelhouse/qualification/c-linux/parity-*.txt",
+]
+ci_source_checks.c-macos.name = "C ABI3 reference (macOS)"
+ci_source_checks.c-macos.python_version = "3.10"
+ci_source_checks.c-macos.runner = "macos-latest"
+ci_source_checks.c-macos.setup_commands = [
+  "python -m pip install 'setuptools>=77,<83' uv abi3audit",
+]
+ci_source_checks.c-macos.commands = [
+  """\
+  python dev/ci/qualify_native.py --implementation c --output-dir wheelhouse/qualification/c-macos --versions 3.10 \
+  3.11 3.12 3.13 3.14 3.15\
+  """,
+]
+ci_source_checks.c-macos.artifact_paths = [
+  "wheelhouse/qualification/c-macos/native/*.whl",
+  "wheelhouse/qualification/c-macos/abi3.json",
+  "wheelhouse/qualification/c-macos/parity-*.txt",
+]
+ci_source_checks.c-windows.name = "C ABI3 reference (Windows)"
+ci_source_checks.c-windows.python_version = "3.10"
+ci_source_checks.c-windows.runner = "windows-latest"
+ci_source_checks.c-windows.setup_commands = [
+  "python -m pip install 'setuptools>=77,<83' uv abi3audit",
+]
+ci_source_checks.c-windows.commands = [
+  """\
+  python dev/ci/qualify_native.py --implementation c --output-dir wheelhouse/qualification/c-windows --versions 3.10 \
+  3.11 3.12 3.13 3.14 3.15\
+  """,
+]
+ci_source_checks.c-windows.artifact_paths = [
+  "wheelhouse/qualification/c-windows/native/*.whl",
+  "wheelhouse/qualification/c-windows/abi3.json",
+  "wheelhouse/qualification/c-windows/parity-*.txt",
+]
+ci_source_checks.packaging.name = "PEP 517 packaging and dirty-build regression"
+ci_source_checks.packaging.python_version = "3.13"
+ci_source_checks.packaging.runner = "ubuntu-latest"
+ci_source_checks.packaging.setup_commands = [
+  "python -m pip install 'setuptools>=77,<83' uv abi3audit pytest rich",
+  "rustup toolchain install 1.100.0 --profile minimal",
+]
+ci_source_checks.packaging.commands = [
+  "python -m pytest -q -o addopts='' tests/test_abi3.py tests/test_native_rust_build.py tests/test_pyproject_build.py",
+]
+ci_source_checks.packaging.env.RUSTUP_TOOLCHAIN = "1.100.0"
+ci_source_checks.packaging.env.PROGITER_TEST_WHEEL_BUILD = "1"
+ci_source_checks.packaging.env.PROGITER_TEST_RUST_BUILD = "1"
+ci_source_checks.rust-linux.name = "Rust no_std ABI3 (Linux)"
+ci_source_checks.rust-linux.python_version = "3.10"
+ci_source_checks.rust-linux.runner = "ubuntu-latest"
+ci_source_checks.rust-linux.setup_commands = [
+  "rustup toolchain install 1.100.0 --profile minimal",
+  "rustc -Vv",
+  "python -m pip install 'setuptools>=77,<83' uv abi3audit",
+]
+ci_source_checks.rust-linux.commands = [
+  """\
+  python dev/ci/qualify_native.py --implementation rust --output-dir wheelhouse/qualification/rust-linux --versions \
+  3.10 3.11 3.12 3.13 3.14 3.15\
+  """,
+]
+ci_source_checks.rust-linux.artifact_paths = [
+  "wheelhouse/qualification/rust-linux/native/*.whl",
+  "wheelhouse/qualification/rust-linux/abi3.json",
+  "wheelhouse/qualification/rust-linux/parity-*.txt",
+]
+ci_source_checks.rust-linux.env.RUSTUP_TOOLCHAIN = "1.100.0"
 
-[tool.pytest.ini_options]
-addopts = "-p no:doctest --xdoctest --xdoctest-style=google --ignore-glob=setup.py --ignore-glob=dev --ignore-glob=docs"
-norecursedirs = ".git ignore build __pycache__ dev _skbuild"
-filterwarnings = [ "default", "ignore:.*No cfgstr given in Cacher constructor or call.*:Warning", "ignore:.*Define the __nice__ method for.*:Warning", "ignore:.*private pytest class or function.*:Warning",]
+ci_source_checks.rust-linux-arm64.name = "Rust no_std ABI3 (linux-arm64)"
+ci_source_checks.rust-linux-arm64.runner = "ubuntu-24.04-arm"
+ci_source_checks.rust-linux-arm64.python_version = "3.10"
+ci_source_checks.rust-linux-arm64.setup_commands = ["rustup toolchain install 1.100.0 --profile minimal", "rustc -Vv", "python -m pip install 'setuptools>=77,<83' uv abi3audit"]
+ci_source_checks.rust-linux-arm64.env.RUSTUP_TOOLCHAIN = "1.100.0"
+ci_source_checks.rust-linux-arm64.commands = ["python dev/ci/qualify_native.py --implementation rust --output-dir wheelhouse/qualification/rust-linux-arm64 --versions 3.10 3.11 3.12 3.13 3.14 3.15"]
+ci_source_checks.rust-linux-arm64.artifact_paths = ["wheelhouse/qualification/rust-linux-arm64/native/*.whl", "wheelhouse/qualification/rust-linux-arm64/abi3.json", "wheelhouse/qualification/rust-linux-arm64/parity-*.txt"]
 
-[tool.coverage.run]
-branch = true
+ci_source_checks.rust-macos-arm64.name = "Rust no_std ABI3 (macos-arm64)"
+ci_source_checks.rust-macos-arm64.runner = "macos-latest"
+ci_source_checks.rust-macos-arm64.python_version = "3.10"
+ci_source_checks.rust-macos-arm64.setup_commands = ["rustup toolchain install 1.100.0 --profile minimal", "rustc -Vv", "python -m pip install 'setuptools>=77,<83' uv abi3audit"]
+ci_source_checks.rust-macos-arm64.env.RUSTUP_TOOLCHAIN = "1.100.0"
+ci_source_checks.rust-macos-arm64.commands = ["python dev/ci/qualify_native.py --implementation rust --output-dir wheelhouse/qualification/rust-macos-arm64 --versions 3.10 3.11 3.12 3.13 3.14 3.15"]
+ci_source_checks.rust-macos-arm64.artifact_paths = ["wheelhouse/qualification/rust-macos-arm64/native/*.whl", "wheelhouse/qualification/rust-macos-arm64/abi3.json", "wheelhouse/qualification/rust-macos-arm64/parity-*.txt"]
 
-[tool.coverage.report]
-exclude_lines = [ "pragma: no cover", ".*  # pragma: no cover", ".*  # nocover", "def __repr__", "raise AssertionError", "raise NotImplementedError", "if 0:", "if trace is not None", "verbose = .*", "^ *raise", "^ *pass *$", "if _debug:", "if __name__ == .__main__.:", ".*if six.PY2:",]
-omit = [ "progiter/__main__.py", "*/setup.py",]
+ci_source_checks.rust-macos-x64.name = "Rust no_std ABI3 (macos-x64)"
+ci_source_checks.rust-macos-x64.runner = "macos-15-intel"
+ci_source_checks.rust-macos-x64.python_version = "3.10"
+ci_source_checks.rust-macos-x64.setup_commands = ["rustup toolchain install 1.100.0 --profile minimal", "rustc -Vv", "python -m pip install 'setuptools>=77,<83' uv abi3audit"]
+ci_source_checks.rust-macos-x64.env.RUSTUP_TOOLCHAIN = "1.100.0"
+ci_source_checks.rust-macos-x64.commands = ["python dev/ci/qualify_native.py --implementation rust --output-dir wheelhouse/qualification/rust-macos-x64 --versions 3.10 3.11 3.12 3.13 3.14 3.15"]
+ci_source_checks.rust-macos-x64.artifact_paths = ["wheelhouse/qualification/rust-macos-x64/native/*.whl", "wheelhouse/qualification/rust-macos-x64/abi3.json", "wheelhouse/qualification/rust-macos-x64/parity-*.txt"]
+
+ci_source_checks.rust-windows-x64.name = "Rust no_std ABI3 (windows-x64)"
+ci_source_checks.rust-windows-x64.runner = "windows-latest"
+ci_source_checks.rust-windows-x64.python_version = "3.10"
+ci_source_checks.rust-windows-x64.setup_commands = ["rustup toolchain install 1.100.0 --profile minimal", "rustc -Vv", "python -m pip install 'setuptools>=77,<83' uv abi3audit"]
+ci_source_checks.rust-windows-x64.env.RUSTUP_TOOLCHAIN = "1.100.0"
+ci_source_checks.rust-windows-x64.commands = ["python dev/ci/qualify_native.py --implementation rust --output-dir wheelhouse/qualification/rust-windows-x64 --versions 3.10 3.11 3.12 3.13 3.14 3.15"]
+ci_source_checks.rust-windows-x64.artifact_paths = ["wheelhouse/qualification/rust-windows-x64/native/*.whl", "wheelhouse/qualification/rust-windows-x64/abi3.json", "wheelhouse/qualification/rust-windows-x64/parity-*.txt"]
+
+ci_source_checks.rust-manylinux_2_28-x86_64.name = "Rust portable ABI3 (manylinux_2_28 x86_64)"
+ci_source_checks.rust-manylinux_2_28-x86_64.runner = "ubuntu-latest"
+ci_source_checks.rust-manylinux_2_28-x86_64.python_version = "3.10"
+ci_source_checks.rust-manylinux_2_28-x86_64.commands = ["bash dev/ci/qualify_linux_container.sh manylinux_2_28 wheelhouse/qualification/rust-manylinux_2_28-x86_64"]
+ci_source_checks.rust-manylinux_2_28-x86_64.artifact_paths = ["wheelhouse/qualification/rust-manylinux_2_28-x86_64/qualified/native/*.whl", "wheelhouse/qualification/rust-manylinux_2_28-x86_64/qualified/abi3.json", "wheelhouse/qualification/rust-manylinux_2_28-x86_64/qualified/parity-*.txt", "wheelhouse/qualification/rust-manylinux_2_28-x86_64/image-digests.json"]
+
+ci_source_checks.rust-manylinux_2_28-aarch64.name = "Rust portable ABI3 (manylinux_2_28 aarch64)"
+ci_source_checks.rust-manylinux_2_28-aarch64.runner = "ubuntu-24.04-arm"
+ci_source_checks.rust-manylinux_2_28-aarch64.python_version = "3.10"
+ci_source_checks.rust-manylinux_2_28-aarch64.commands = ["bash dev/ci/qualify_linux_container.sh manylinux_2_28 wheelhouse/qualification/rust-manylinux_2_28-aarch64"]
+ci_source_checks.rust-manylinux_2_28-aarch64.artifact_paths = ["wheelhouse/qualification/rust-manylinux_2_28-aarch64/qualified/native/*.whl", "wheelhouse/qualification/rust-manylinux_2_28-aarch64/qualified/abi3.json", "wheelhouse/qualification/rust-manylinux_2_28-aarch64/qualified/parity-*.txt", "wheelhouse/qualification/rust-manylinux_2_28-aarch64/image-digests.json"]
+
+ci_source_checks.rust-musllinux_1_2-x86_64.name = "Rust portable ABI3 (musllinux_1_2 x86_64)"
+ci_source_checks.rust-musllinux_1_2-x86_64.runner = "ubuntu-latest"
+ci_source_checks.rust-musllinux_1_2-x86_64.python_version = "3.10"
+ci_source_checks.rust-musllinux_1_2-x86_64.commands = ["bash dev/ci/qualify_linux_container.sh musllinux_1_2 wheelhouse/qualification/rust-musllinux_1_2-x86_64"]
+ci_source_checks.rust-musllinux_1_2-x86_64.artifact_paths = ["wheelhouse/qualification/rust-musllinux_1_2-x86_64/qualified/native/*.whl", "wheelhouse/qualification/rust-musllinux_1_2-x86_64/qualified/abi3.json", "wheelhouse/qualification/rust-musllinux_1_2-x86_64/qualified/parity-*.txt", "wheelhouse/qualification/rust-musllinux_1_2-x86_64/image-digests.json"]
+
+ci_source_checks.rust-musllinux_1_2-aarch64.name = "Rust portable ABI3 (musllinux_1_2 aarch64)"
+ci_source_checks.rust-musllinux_1_2-aarch64.runner = "ubuntu-24.04-arm"
+ci_source_checks.rust-musllinux_1_2-aarch64.python_version = "3.10"
+ci_source_checks.rust-musllinux_1_2-aarch64.commands = ["bash dev/ci/qualify_linux_container.sh musllinux_1_2 wheelhouse/qualification/rust-musllinux_1_2-aarch64"]
+ci_source_checks.rust-musllinux_1_2-aarch64.artifact_paths = ["wheelhouse/qualification/rust-musllinux_1_2-aarch64/qualified/native/*.whl", "wheelhouse/qualification/rust-musllinux_1_2-aarch64/qualified/abi3.json", "wheelhouse/qualification/rust-musllinux_1_2-aarch64/qualified/parity-*.txt", "wheelhouse/qualification/rust-musllinux_1_2-aarch64/image-digests.json"]

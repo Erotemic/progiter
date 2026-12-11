@@ -1,0 +1,58 @@
+[package]
+name = "progiter-rust-kernel-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[features]
+default = ["pyo3-wrapper"]
+pyo3-wrapper = ["dep:pyo3"]
+raw-kernel = ["dep:pyo3-ffi"]
+
+[dependencies]
+pyo3 = { version = "=0.27.2", optional = true, features = ["extension-module", "abi3-py310"] }
+pyo3-ffi = { version = "=0.27.2", optional = true, features = ["extension-module", "abi3-py310"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+# Keep the original release profile as a control. Compare one change at a
+# time before trying size-specific LLVM optimization levels.
+[profile.stripped]
+inherits = "release"
+strip = "symbols"
+
+[profile.fat]
+inherits = "release"
+lto = "fat"
+strip = "symbols"
+
+[profile.compact]
+inherits = "release"
+lto = "fat"
+strip = "symbols"
+panic = "abort"
+
+[profile.compact-s]
+inherits = "release"
+lto = "fat"
+strip = "symbols"
+panic = "abort"
+opt-level = "s"
+
+[profile.compact-z]
+inherits = "release"
+lto = "fat"
+strip = "symbols"
+panic = "abort"
+opt-level = "z"
+
+[build-dependencies]
+pyo3-build-config = { version = "=0.27.2", features = ["resolve-config", "abi3-py310"] }

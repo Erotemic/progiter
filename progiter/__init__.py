@@ -1,70 +1,52 @@
-"""
-ProgIter lets you measure and print the progress of an iterative process. This
-can be done either via an iterable interface or using the manual API. Using the
-iterable interface is most common.
+"""Fast synchronous progress reporting with no mandatory dependencies.
 
-ProgIter is *unthreaded*. This differentiates it from
-`tqdm <https://github.com/tqdm/tqdm>`_ and
-`rich.progress <https://rich.readthedocs.io/en/stable/progress.html>`_
-which use a *threaded* implementation.
-The choice of implementation has different tradeoffs and neither is strictly
-better than the other.
-An unthreaded progress bar provides synchronous uncluttered logging, increased
-stability, and --- unintuitively ---- speed (due to Python's GIL).
-Meanwhile threaded progress bars are more responsive, able to update multiple
-stdout lines at a time, and can look prettier (unless you try to log stdout to
-disk).
+Use ProgIter for a loop or manual updates; ProgressManager coordinates
+multiple tasks and optional Rich presentation. Use mode='log' for sparse
+append-only captured output, mode='jsonl' for structured events, and
+snapshot() for immutable observations. By default use stream-aware terminal
+or append-only log output; mode='legacy' preserves the old format.
 
-ProgIter was originally developed independently of ``tqdm``, but the newer
-versions of this library have been designed to be compatible with tqdm-API.
-``ProgIter`` is now a (mostly) drop-in alternative to tqdm_. The ``tqdm``
-library may be more appropriate in some cases. The main advantage of ``ProgIter``
-is that it does not use any python threading, and therefore can be safer with
-code that makes heavy use of multiprocessing.
-`The reason <https://pybay.com/site_media/slides/raymond2017-keynote/combo.html>`_
-for this is that threading before forking may cause locks to be duplicated
-across processes, which may lead to deadlocks.
+Run ``python -m progiter --examples`` for the installed guide, or see
+https://progiter.readthedocs.io/en/latest/ for full documentation.
 
-ProgIter is simpler than tqdm, which may be desirable for some applications.
-However, this also means ProgIter is not as extensible as tqdm.
-If you want a pretty bar or need something fancy, use tqdm (or rich);
-if you want useful information  about your iteration by default, use progiter.
-
-Package level documentation can be found at: https://progiter.readthedocs.io/en/latest/
-
-Example
--------
-
-The basic usage of ProgIter is simple and intuitive: wrap a python iterable.
-The following example wraps a ``range`` iterable and reports progress to stdout
-as the iterable is consumed. The ``ProgIter`` object accepts various keyword
-arguments to modify the details of how progress is measured and reported. See
-API documentation of the ``ProgIter`` class here:
-https://progiter.readthedocs.io/en/latest/progiter.progiter.html#progiter.progiter.ProgIter
-
-
-.. code:: python
-
+Example:
     >>> from progiter import ProgIter
-    >>> def is_prime(n):
-    ...     return n >= 2 and not any(n % i == 0 for i in range(2, n))
-    >>> for n in ProgIter(range(1000), verbose=2):
-    >>>     # do some work
-    >>>     is_prime(n)
-    0.00%    0/1000... rate=0 Hz, eta=?, total=0:00:00
-    0.60%    6/1000... rate=76995.12 Hz, eta=0:00:00, total=0:00:00
-    100.00% 1000/1000... rate=266488.22 Hz, eta=0:00:00, total=0:00:00
+    >>> prog = ProgIter(range(3), desc='Compute', mode='log')
+    >>> # xdoctest: +IGNORE_WANT
+    >>> assert list(prog) == [0, 1, 2]
+    >>> assert prog.n == 3 and prog.status == 'completed'
 """
 
-__autogen__ = """
-mkinit ~/code/progiter/progiter/__init__.py -w
-"""
+# Public exports are maintained explicitly to preserve lazy manager loading.
 
-__version__ = '2.0.0'
-from progiter import manager
+__version__ = '2.1.0'
 from progiter import progiter
 
-from progiter.manager import (ProgressManager,)
 from progiter.progiter import (ProgIter,)
+from progiter._events import ProgressSnapshot, ProgressEvent, ProgressStatus
+from progiter._manual import ProgressUpdates, ProgressStream
 
-__all__ = ['ProgIter', 'ProgressManager', 'manager', 'progiter']
+__all__ = ['ProgIter', 'ProgressManager', 'ProgressSnapshot', 'ProgressEvent', 'ProgressStatus', 'ProgressUpdates', 'ProgressStream', 'manager', 'progiter']
+
+
+# The common single-loop path should not import the manager or the executor
+# stack. Keep the public names discoverable and preserve their identity.
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from progiter import manager as manager
+    from progiter.manager import ProgressManager as ProgressManager
+
+
+def __getattr__(name: str):
+    if name in {'manager', 'ProgressManager'}:
+        from importlib import import_module
+        module = import_module('.manager', __name__)
+        globals()['manager'] = module
+        globals()['ProgressManager'] = module.ProgressManager
+        return globals()[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))

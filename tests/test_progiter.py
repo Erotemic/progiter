@@ -3,9 +3,7 @@ pytest tests/test_progiter.py
 """
 import sys
 from io import StringIO
-
-from xdoctest.utils import CaptureStdout
-from xdoctest.utils import strip_ansi
+from contextlib import redirect_stdout
 
 import itertools as it
 from progiter import ProgIter
@@ -88,7 +86,7 @@ def test_rate_format_string():
 def test_rate_format():
     # Define a function that takes some time
     file = StringIO()
-    prog = ProgIter(file=file)
+    prog = ProgIter(file=file, mode='legacy')
     prog.begin()
 
     prog._iters_per_second = .000001
@@ -187,14 +185,10 @@ def test_progiter_offset_10():
     file = StringIO()
     list(ProgIter(range(10), total=20, verbose=3, start=10, file=file,
                   freq=5, show_rate=False, show_eta=False, show_total=False,
-                  time_thresh=0))
+                  time_thresh=0, mode='legacy'))
     file.seek(0)
     want = ['50.00% 10/20...', '75.00% 15/20...', '100.00% 20/20...']
     got = [line.strip() for line in file.readlines()]
-    if sys.platform.startswith('win32'):  # nocover
-        # on windows \r seems to be mixed up with ansi sequences
-        from xdoctest.utils import strip_ansi
-        got = [strip_ansi(line).strip() for line in got]
     assert got == want
 
 
@@ -206,15 +200,11 @@ def test_progiter_offset_0():
     file = StringIO()
     for _ in ProgIter(range(10), total=20, verbose=3, start=0, file=file,
                       freq=5, show_rate=False, show_eta=False,
-                      show_total=False, time_thresh=0):
+                      show_total=False, time_thresh=0, mode='legacy'):
         pass
     file.seek(0)
     want = ['0.00%  0/20...', '25.00%  5/20...', '50.00% 10/20...']
     got = [line.strip() for line in file.readlines()]
-    if sys.platform.startswith('win32'):  # nocover
-        # on windows \r seems to be mixed up with ansi sequences
-        from xdoctest.utils import strip_ansi
-        got = [strip_ansi(line).strip() for line in got]
     assert got == want
 
 
@@ -225,7 +215,7 @@ def test_unknown_total():
     iterable = (_ for _ in range(0, 10))
     file = StringIO()
     prog = ProgIter(iterable, desc='unknown seq', file=file,
-                    show_times=False, verbose=1)
+                    show_times=False, verbose=1, mode='legacy')
     for n in prog:
         pass
     file.seek(0)
@@ -240,9 +230,9 @@ def test_initial():
     Make sure a question mark is printed if the total is unknown
     """
     file = StringIO()
-    prog = ProgIter(initial=9001, file=file, show_times=False, clearline=False)
+    prog = ProgIter(initial=9001, file=file, show_times=False, clearline=False, mode='legacy')
     message = prog.format_message_parts()[1]
-    assert strip_ansi(message) == ' 9001/?... '
+    assert message == ' 9001/?... '
 
 
 def test_clearline():
@@ -253,16 +243,16 @@ def test_clearline():
     """
     file = StringIO()
     # Clearline=False version should simply have a newline at the end.
-    prog = ProgIter(file=file, show_times=False, clearline=False)
+    prog = ProgIter(file=file, show_times=False, clearline=False, mode='legacy')
     before, message, after = prog.format_message_parts()
     assert before == ''
-    assert strip_ansi(message).strip(' ') == '0/?...'
+    assert message.strip(' ') == '0/?...'
     # Clearline=True version should carrage return at the begining and have no
     # newline at the end.
-    prog = ProgIter(file=file, show_times=False, clearline=True)
+    prog = ProgIter(file=file, show_times=False, clearline=True, mode='legacy')
     before, message, after = prog.format_message_parts()
     assert before == '\r'
-    assert strip_ansi(message).strip(' ') == '0/?...'
+    assert message.strip(' ') == '0/?...'
 
 
 def test_disabled():
@@ -325,49 +315,49 @@ def test_tqdm_compatibility():
     for _ in prog:
         pass
 
-    with CaptureStdout() as cap:
+    with redirect_stdout(StringIO()) as cap:
         ProgIter.write('foo')
-    assert cap.text.strip() == 'foo'
+    assert cap.getvalue().strip() == 'foo'
 
-    with CaptureStdout() as cap:
+    with redirect_stdout(StringIO()) as cap:
         prog = ProgIter(show_times=False)
         prog.set_description('new desc', refresh=False)
         prog.begin()
         prog.refresh()
         prog.close()
     assert prog.label == 'new desc'
-    assert 'new desc' in cap.text.strip()
+    assert 'new desc' in cap.getvalue().strip()
 
-    with CaptureStdout() as cap:
+    with redirect_stdout(StringIO()) as cap:
         prog = ProgIter(show_times=False)
         prog.set_description('new desc', refresh=True)
         prog.close()
     assert prog.label == 'new desc'
-    assert 'new desc' in cap.text.strip()
+    assert 'new desc' in cap.getvalue().strip()
 
-    with CaptureStdout() as cap:
+    with redirect_stdout(StringIO()) as cap:
         prog = ProgIter(show_times=False)
         prog.set_description_str('new desc')
         prog.begin()
         prog.refresh()
         prog.close()
     assert prog.label == 'new desc'
-    assert 'new desc' in cap.text.strip()
+    assert 'new desc' in cap.getvalue().strip()
 
-    with CaptureStdout() as cap:
+    with redirect_stdout(StringIO()) as cap:
         prog = ProgIter(show_times=False)
         prog.set_postfix({'foo': 'bar'}, baz='biz', x=object(), y=2)
         prog.begin()
     assert prog.length is None
-    assert 'foo=bar' in cap.text.strip()
-    assert 'baz=biz' in cap.text.strip()
-    assert 'y=2' in cap.text.strip()
-    assert 'x=<object' in cap.text.strip()
+    assert 'foo=bar' in cap.getvalue().strip()
+    assert 'baz=biz' in cap.getvalue().strip()
+    assert 'y=2' in cap.getvalue().strip()
+    assert 'x=<object' in cap.getvalue().strip()
 
-    with CaptureStdout() as cap:
+    with redirect_stdout(StringIO()) as cap:
         prog = ProgIter(show_times=False)
         prog.set_postfix_str('bar baz', refresh=False)
-    assert 'bar baz' not in cap.text.strip()
+    assert 'bar baz' not in cap.getvalue().strip()
 
 
 class IntObject:
@@ -504,7 +494,7 @@ def check_issue_32_non_homogeneous_time_threshold_prints():
         import pandas as pd
         import rich
         print('fake_stream.messages = {}'.format(ub.urepr(fake_stream.messages, nl=1)))
-        print(f'prog._likely_homogeneous={prog._likely_homogeneous}')
+        print(f'prog.homogeneous={prog.homogeneous}')
         rich.print(pd.Series(static_state))
         df = pd.DataFrame(states)
         df['displayed'] = df['n_disp'].diff().astype(bool)
@@ -540,7 +530,7 @@ def test_standalone_display():
 
     N = 20
     prog = ProgIter(range(N), timer=fake_timer, time_thresh=time_thresh,
-                    homogeneous=True, stream=fake_stream, clearline=True)
+                    homogeneous=True, stream=fake_stream, clearline=True, mode='legacy')
 
     prog.begin()
 
@@ -584,7 +574,7 @@ def test_no_percent():
     N = 20
     prog = ProgIter(range(N), timer=fake_timer, time_thresh=time_thresh,
                     show_percent=False, homogeneous=True, stream=fake_stream,
-                    clearline=True)
+                    clearline=True, mode='legacy')
 
     prog.begin()
 
@@ -626,7 +616,7 @@ def test_clearline_padding():
     fake_stream = FakeStream(verbose=1)
     prog = ProgIter(range(20), time_thresh=99999999,
                     show_percent=False, homogeneous=True, stream=fake_stream,
-                    clearline=True)
+                    clearline=True, mode='legacy')
     prog.start()
     prog.display_message()
     msg1_len = prog._prev_msg_len
@@ -669,7 +659,7 @@ def test_extra_callback():
 
     N = 20
     prog = ProgIter(range(N), timer=fake_timer, time_thresh=time_thresh,
-                    homogeneous=True, stream=fake_stream, clearline=True)
+                    homogeneous=True, stream=fake_stream, clearline=True, mode='legacy')
     prog.set_extra(build_extra)
 
     prog.begin()

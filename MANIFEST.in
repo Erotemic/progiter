@@ -1,0 +1,25 @@
+include progiter/quickstart.rst
+include progiter/py.typed
+
+include progiter/_native_src/kernel.c
+
+# Local extension builds are not source distribution inputs.
+exclude progiter/_native*.so
+exclude progiter/_native*.pyd
+
+# Maintained Rust build inputs only. Cargo registry and build outputs are
+# prepared in isolated temporary directories, not distributed in the sdist.
+include native/build.py
+include native/_progiter_build_backend.py
+include native/build_inplace.py
+include native/_progiter_ffi_prepare.py
+include native/_progiter_native_footprint.py
+include native/README.md
+include native/rust/Cargo.toml
+include native/rust/Cargo.lock
+include native/rust/build.rs
+include native/rust/ffi-source-lock.json
+include native/rust/src/*.rs
+prune native/rust/vendor
+prune native/rust/target
+prune progiter/_native_licenses

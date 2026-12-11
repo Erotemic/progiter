@@ -1,0 +1,164 @@
+{
+  "time_thresh": 2,
+  "log_min_interval": 10,
+  "log_max_interval": 60,
+  "tokenizer": null,
+  "results": {
+    "fast": {
+      "legacy": {
+        "bytes_utf8": 128,
+        "records": 2,
+        "carriage_returns": 2,
+        "newlines": 1
+      },
+      "log": {
+        "bytes_utf8": 100,
+        "records": 2,
+        "carriage_returns": 0,
+        "newlines": 2
+      },
+      "jsonl": {
+        "bytes_utf8": 915,
+        "records": 2,
+        "carriage_returns": 0,
+        "newlines": 2
+      },
+      "log_compact": {
+        "bytes_utf8": 62,
+        "records": 1,
+        "carriage_returns": 0,
+        "newlines": 1
+      }
+    },
+    "steady": {
+      "legacy": {
+        "bytes_utf8": 20431,
+        "records": 301,
+        "carriage_returns": 301,
+        "newlines": 1
+      },
+      "log": {
+        "bytes_utf8": 810,
+        "records": 13,
+        "carriage_returns": 0,
+        "newlines": 13
+      },
+      "jsonl": {
+        "bytes_utf8": 5749,
+        "records": 13,
+        "carriage_returns": 0,
+        "newlines": 13
+      },
+      "log_compact": {
+        "bytes_utf8": 770,
+        "records": 12,
+        "carriage_returns": 0,
+        "newlines": 12
+      }
+    },
+    "unknown": {
+      "legacy": {
+        "bytes_utf8": 13844,
+        "records": 301,
+        "carriage_returns": 301,
+        "newlines": 1
+      },
+      "log": {
+        "bytes_utf8": 3211,
+        "records": 62,
+        "carriage_returns": 0,
+        "newlines": 62
+      },
+      "jsonl": {
+        "bytes_utf8": 27509,
+        "records": 62,
+        "carriage_returns": 0,
+        "newlines": 62
+      },
+      "log_compact": {
+        "bytes_utf8": 3173,
+        "records": 61,
+        "carriage_returns": 0,
+        "newlines": 61
+      }
+    },
+    "variable": {
+      "legacy": {
+        "bytes_utf8": 10781,
+        "records": 154,
+        "carriage_returns": 154,
+        "newlines": 1
+      },
+      "log": {
+        "bytes_utf8": 642,
+        "records": 10,
+        "carriage_returns": 0,
+        "newlines": 10
+      },
+      "jsonl": {
+        "bytes_utf8": 4755,
+        "records": 10,
+        "carriage_returns": 0,
+        "newlines": 10
+      },
+      "log_compact": {
+        "bytes_utf8": 600,
+        "records": 9,
+        "carriage_returns": 0,
+        "newlines": 9
+      }
+    },
+    "idle": {
+      "legacy": {
+        "bytes_utf8": 25769,
+        "records": 391,
+        "carriage_returns": 391,
+        "newlines": 1
+      },
+      "log": {
+        "bytes_utf8": 1161,
+        "records": 18,
+        "carriage_returns": 0,
+        "newlines": 18
+      },
+      "jsonl": {
+        "bytes_utf8": 7966,
+        "records": 18,
+        "carriage_returns": 0,
+        "newlines": 18
+      },
+      "log_compact": {
+        "bytes_utf8": 1123,
+        "records": 17,
+        "carriage_returns": 0,
+        "newlines": 17
+      }
+    },
+    "fanout": {
+      "legacy": {
+        "bytes_utf8": 12973,
+        "records": 206,
+        "carriage_returns": 201,
+        "newlines": 106
+      },
+      "log": {
+        "bytes_utf8": 9976,
+        "records": 202,
+        "carriage_returns": 0,
+        "newlines": 202
+      },
+      "jsonl": {
+        "bytes_utf8": 104474,
+        "records": 202,
+        "carriage_returns": 0,
+        "newlines": 202
+      },
+      "log_compact": {
+        "bytes_utf8": 5986,
+        "records": 102,
+        "carriage_returns": 0,
+        "newlines": 102
+      }
+    }
+  }
+}

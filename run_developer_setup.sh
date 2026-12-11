@@ -1,4 +1,5 @@
 #!/bin/bash
-# Install dependency packages
-pip install -r requirements.txt
-pip install -e .
+# Install the project and development extras from PEP 621 metadata.
+set -eu
+cd "$(dirname "$0")"
+python -m pip install -e '.[tests,optional]'

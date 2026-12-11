@@ -1,0 +1,99 @@
+{
+  "python": "3.13.5 (main, Jul 15 2026, 20:25:40) [GCC 14.2.0]",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "repeat": 5,
+  "frames": 3000,
+  "cases": [
+    {
+      "mode": "legacy",
+      "ncols": 80,
+      "sample": "Processing images 40.00%  4000/10000... rate=100.00 Hz, eta=0:01:00, total=0:00:40",
+      "estimated_cells": 82,
+      "samples_us_per_frame": [
+        4.78440233321938,
+        4.714804333464902,
+        4.626587666280102,
+        4.851103332839557,
+        4.7829699997237185
+      ],
+      "median_us_per_frame": 4.7829699997237185,
+      "final": "Processing images 40.00%  4000/10000... rate=100.00 Hz, eta=?, total=0:00:40 [closed]"
+    },
+    {
+      "mode": "terminal",
+      "ncols": 40,
+      "sample": "Processing ima~: 40% 4,000/10,000 image",
+      "estimated_cells": 39,
+      "samples_us_per_frame": [
+        8.3644486664222,
+        8.320779666367645,
+        9.249449999818655,
+        8.884285999859761,
+        8.166866999696746
+      ],
+      "median_us_per_frame": 8.3644486664222,
+      "final": "Process~: 40% 4,000/10,000 image closed"
+    },
+    {
+      "mode": "terminal",
+      "ncols": 60,
+      "sample": "Processing ima~: [##---] 40% 4,000/10,000 image | ETA 1m00s",
+      "estimated_cells": 59,
+      "samples_us_per_frame": [
+        8.669862333287409,
+        8.508689333514969,
+        8.415158333567282,
+        8.401992000168928,
+        8.550936333146334
+      ],
+      "median_us_per_frame": 8.508689333514969,
+      "final": "Processing images: [###-----] 40% 4,000/10,000 image closed"
+    },
+    {
+      "mode": "terminal",
+      "ncols": 80,
+      "sample": "Processing images: [###------] 40% 4,000/10,000 image | ETA 1m00s | 40s elapsed",
+      "estimated_cells": 79,
+      "samples_us_per_frame": [
+        9.222929999547585,
+        8.48758100012977,
+        8.59411499974764,
+        8.647311666209134,
+        8.491610333294375
+      ],
+      "median_us_per_frame": 8.59411499974764,
+      "final": "Processing~: [##---] 40% 4,000/10,000 image closed | 40s elapsed | 100 image/s"
+    },
+    {
+      "mode": "terminal",
+      "ncols": 100,
+      "sample": "Processing images: [######---------] 40% 4,000/10,000 image | ETA 1m00s | 40s elapsed | 100 image/s",
+      "estimated_cells": 99,
+      "samples_us_per_frame": [
+        8.287412666807844,
+        8.60192000012224,
+        8.539462666400746,
+        8.380265666346531,
+        8.612108666663215
+      ],
+      "median_us_per_frame": 8.539462666400746,
+      "final": "Processing images: [########------------] 40% 4,000/10,000 image closed | 40s elapsed | 100 image/s"
+    },
+    {
+      "mode": "terminal",
+      "ncols": 120,
+      "sample": "Processing images: [########------------] 40% 4,000/10,000 image | ETA 1m00s | 40s elapsed | 100 image/s",
+      "estimated_cells": 104,
+      "samples_us_per_frame": [
+        8.494324332787073,
+        8.560477666833322,
+        8.458410000457661,
+        8.479248333363406,
+        8.544109666521155
+      ],
+      "median_us_per_frame": 8.494324332787073,
+      "final": "Processing images: [########------------] 40% 4,000/10,000 image closed | 40s elapsed | 100 image/s"
+    }
+  ],
+  "byte_example": "Transfer: [##########----------] 50% 512 MiB/1 GiB | ETA 40s | 40s elapsed | 12.8 MiB/s"
+}
