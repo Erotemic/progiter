@@ -301,4 +301,4 @@ def test_terminal_only_options_leave_other_modes_unchanged():
             p.close()
         assert p1.stream.getvalue() == p2.stream.getvalue()
     p = ProgIter(total=5, stream=StringIO())
-    assert p.mode == 'legacy'
+    assert p.mode == 'log'

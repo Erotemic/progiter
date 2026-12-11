@@ -837,8 +837,8 @@ class ProgressManager(BaseProgIterManager):
     ``mode='auto'`` selects terminal or log presentation per task's stream.
     ``mode='rich'`` selects optional Rich; ``mode='silent'`` measures
     without output. An explicit compatible backend selector is still accepted. With no
-    mode and no PROGITER_MODE environment setting, historical automatic
-    backend selection is unchanged. Additional keyword arguments become
+    mode, backend or auto_policy and no PROGITER_MODE setting, use plain auto
+    presentation. Explicit legacy backend selectors retain their old policy. Additional keyword arguments become
     task defaults (e.g. min_interval=10, max_interval=60 for log mode).
 
     CommandLine:
@@ -993,17 +993,21 @@ class ProgressManager(BaseProgIterManager):
     auto_policy: str
 
 
-    def __init__(self, backend: str = 'auto', *, mode: str | None = None,
+    def __init__(self, backend: str | None = None, *, mode: str | None = None,
                  **kwargs: Any) -> None:
         """Choose auto, progiter, rich, or none; other options are task defaults.
 
         Prefer mode='auto', 'terminal', 'log', 'jsonl', 'legacy', 'silent',
         or 'rich'. Silent measures without output; enabled=False disables
         measurement. backend and measure retain their legacy meaning.
-        auto_policy controls legacy
-        automatic selection (auto, rich, progiter, tty, notebook). Rich is optional.
+        Omit backend for plain stream-aware auto presentation. Explicit backend
+        or auto_policy retains the historical selection when mode is omitted.
+        auto_policy controls legacy automatic selection (auto, rich, progiter, tty, notebook). Rich is optional.
         """
         LIVE_PROGRESS_MANAGERS[id(self)] = self
+        # Distinguish an omitted selector from deliberate legacy API use.
+        legacy_selection = backend is not None or 'auto_policy' in kwargs
+        backend = 'auto' if backend is None else backend
         auto_policy = kwargs.pop('auto_policy', 'auto')
         enabled = kwargs.get('enabled', True) and not globally_disabled()
         if not enabled:
@@ -1016,6 +1020,8 @@ class ProgressManager(BaseProgIterManager):
         explicit_mode = mode
         mode = (requested_mode(explicit_mode) if backend in {'auto', 'progiter'}
                 or explicit_mode is not None else None)
+        if mode is None and backend in {'auto', 'progiter'} and not legacy_selection:
+            mode = 'auto'
         if mode == 'rich':
             if backend not in {'auto', 'rich'}:
                 if backend == 'progiter' and explicit_mode is None:
@@ -1038,10 +1044,7 @@ class ProgressManager(BaseProgIterManager):
         elif mode is not None:
             raise ValueError("mode conflicts with the requested Rich or none backend")
 
-        # TODO: check if we are being tee-d and use progiter instead if we are.
-        # Historical note: backend='auto' now has auto_policy='tty' for callers
-        # that want TTY detection, but the default auto policy still does not
-        # force tee detection.
+        # Only deliberate legacy selection reaches automatic Rich discovery.
         if backend == 'auto':
             backend = _choose_auto_backend(
                 auto_policy=auto_policy, stream=stream, enabled=enabled)
@@ -1058,6 +1061,8 @@ class ProgressManager(BaseProgIterManager):
         elif backend == 'rich':
             self.backend = _RichProgIterManager(**kwargs)
         elif backend == 'progiter':
+            # A legacy backend fallback historically used the legacy renderer.
+            kwargs.setdefault('mode', 'legacy')
             self.backend = _ProgIterManager(**kwargs)
         else:
             raise KeyError(backend)

@@ -56,8 +56,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Compatibility and release status
 
-- The historical default presentation and stdout destination are still in
-  effect; the proposed 3.0 default-mode migration has not been applied.
+- Default presentation is stream-aware auto: width-aware terminal or sparse
+  append-only logs. The destination remains stdout. An omitted manager
+  selector no longer auto-imports Rich. Explicit legacy backend selectors
+  and mode='legacy' preserve the old policies. See [migration](docs/migration.md).
 - Legacy methods and explicit backend selectors remain supported. ProgIter
   is not a complete implementation of tqdm.
 - Native wheels are qualified artifacts, not published distributions. The

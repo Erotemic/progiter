@@ -76,7 +76,7 @@ def test_update_during_delivery_is_retained():
                 injected = True
                 pool.submit(updates.update, 4).result(timeout=3)
 
-        with ProgIter(total=7, stream=StringIO(), time_thresh=0,
+        with ProgIter(total=7, stream=StringIO(), time_thresh=0, mode='legacy',
                       event_sink=sink) as prog:
             with prog.collect_updates() as updates:
                 updates.update(3)
@@ -126,7 +126,7 @@ def test_counter_delivery_failure_seals_and_does_not_retry():
         if event.snapshot.completed == 2:
             raise OSError('sink failed')
 
-    p = ProgIter(total=2, stream=StringIO(), time_thresh=0, event_sink=sink)
+    p = ProgIter(total=2, stream=StringIO(), time_thresh=0, mode='legacy', event_sink=sink)
     with pytest.raises(OSError, match='sink failed'):
         with p, p.collect_updates() as updates:
             updates.update(2)
@@ -143,7 +143,7 @@ def test_counter_cleanup_preserves_application_error():
         if event.snapshot.completed == 2:
             raise OSError('sink failed')
 
-    p = ProgIter(total=2, stream=StringIO(), time_thresh=0, event_sink=sink)
+    p = ProgIter(total=2, stream=StringIO(), time_thresh=0, mode='legacy', event_sink=sink)
     with pytest.raises(ValueError, match='application error'):
         with p, p.collect_updates() as updates:
             updates.update(2)
@@ -158,7 +158,7 @@ def test_closed_counter_rejects_late_producer_even_during_delivery():
                 with pytest.raises(RuntimeError, match='closed'):
                     pool.submit(updates.update).result(timeout=3)
 
-        with ProgIter(total=1, stream=StringIO(), time_thresh=0, event_sink=sink) as p:
+        with ProgIter(total=1, stream=StringIO(), time_thresh=0, mode='legacy', event_sink=sink) as p:
             with p.collect_updates() as updates:
                 updates.update()
         assert p.n == 1 and p.status == 'completed'

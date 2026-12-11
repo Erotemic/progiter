@@ -1,7 +1,7 @@
 # ProgIter architecture and maintenance contract
 
-This describes the implemented 3.0 development tree before the proposed
-M12 default-mode migration. The public usage reference is
+This describes the implemented 3.0 development tree after the M12
+default-mode migration. The public usage reference is
 [`progiter/quickstart.rst`](../progiter/quickstart.rst), which is both shipped in
 the wheel and included by the Sphinx quickstart page. `help(ProgIter)` and the
 actual signatures are authoritative. See the [release roadmap](planning/roadmap.md)
@@ -55,8 +55,7 @@ all renderers are separately pluggable. Do not duplicate measurement logic.
 
 ## Presentation and compatibility
 
-The legacy format is currently the default, and the default destination is
-stdout. Explicit `mode='auto'` chooses terminal or log based on the stream;
+Stream-aware auto is the default, and the default destination is stdout. Explicit `mode='auto'` chooses terminal or log based on the stream;
 `mode='legacy'`, `terminal`, `log`, `jsonl`, and `silent` are supported.
 Rich is a manager presentation option. The historical manager auto policy
 and legacy aliases still exist; do not confuse it with explicit `mode='auto'`.

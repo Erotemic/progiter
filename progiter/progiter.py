@@ -392,8 +392,8 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
     yielded, not items successfully processed by its caller.
 
     Use ``mode='log'`` for sparse append-only output (including under a PTY),
-    ``mode='auto'`` for stream-based selection, or omit mode for historical
-    output. ``enabled=False`` disables both output and measurement.
+    ``mode='auto'`` (the default) for stream-based selection, or
+    ``mode='legacy'`` for historical output. ``enabled=False`` disables both output and measurement.
     See ``python -m progiter --examples`` for the compact installed guide.
 
     The core is synchronous: no background refresh or thread-safety guarantee.
@@ -623,7 +623,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
 
             mode (str | None):
                 Output mode: legacy, terminal, log, jsonl, silent, or auto. Omitted uses
-                PROGITER_MODE if set, otherwise the historical legacy format.
+                PROGITER_MODE if set, otherwise auto (terminal or sparse log).
                 Auto chooses log for non-TTY streams. Log and JSONL are append-only.
                 Silent measures without output; use ProgressManager(mode='rich')
                 for the optional Rich presentation.
@@ -920,7 +920,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             - [ ] extra is a bad name; come up with something better and rename
 
         Example:
-            >>> prog = ProgIter(range(100, 300, 100), show_times=False, verbose=3)
+            >>> prog = ProgIter(range(100, 300, 100), show_times=False, verbose=3, mode='legacy')
             >>> for n in prog:
             >>>     prog.set_extra('processesing num {}'.format(n))
              0.00% 0/2...
@@ -1600,7 +1600,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             Tuple[str, str, str]
 
         Example:
-            >>> self = ProgIter(clearline=False, show_times=False)
+            >>> self = ProgIter(clearline=False, show_times=False, mode='legacy')
             >>> print(repr(self.format_message_parts()[1]))
             '    0/?... '
             >>> self.begin()
@@ -1610,7 +1610,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
 
         Example:
             >>> self = ProgIter(chunksize=10, total=100, clearline=False,
-            >>>                 show_times=False, microseconds=True)
+            >>>                 show_times=False, microseconds=True, mode='legacy')
             >>> # hack, microseconds=True for coverage, needs real test
             >>> print(repr(self.format_message_parts()[1]))
             ' 0.00% of 10x100... '
@@ -1691,7 +1691,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
 
         Example:
             >>> # Unsafe version may write your message on the wrong line
-            >>> prog = ProgIter(range(3), show_times=False, freq=2, adjust=False,
+            >>> prog = ProgIter(range(3), show_times=False, freq=2, adjust=False, mode='legacy',
             ...                 time_thresh=0)
             >>> for n in prog:
             ...     print('unsafe message')
@@ -1702,7 +1702,7 @@ class ProgIter(_TQDMCompat, _BackwardsCompat, Generic[_T]):
             >>> # apparently the safe version does this too.
             >>> print('---')
             ---
-            >>> prog = ProgIter(range(3), show_times=False, freq=2, adjust=False,
+            >>> prog = ProgIter(range(3), show_times=False, freq=2, adjust=False, mode='legacy',
             ...                 time_thresh=0)
             >>> for n in prog:
             ...     prog.ensure_newline()

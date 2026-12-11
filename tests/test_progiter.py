@@ -86,7 +86,7 @@ def test_rate_format_string():
 def test_rate_format():
     # Define a function that takes some time
     file = StringIO()
-    prog = ProgIter(file=file)
+    prog = ProgIter(file=file, mode='legacy')
     prog.begin()
 
     prog._iters_per_second = .000001
@@ -185,7 +185,7 @@ def test_progiter_offset_10():
     file = StringIO()
     list(ProgIter(range(10), total=20, verbose=3, start=10, file=file,
                   freq=5, show_rate=False, show_eta=False, show_total=False,
-                  time_thresh=0))
+                  time_thresh=0, mode='legacy'))
     file.seek(0)
     want = ['50.00% 10/20...', '75.00% 15/20...', '100.00% 20/20...']
     got = [line.strip() for line in file.readlines()]
@@ -200,7 +200,7 @@ def test_progiter_offset_0():
     file = StringIO()
     for _ in ProgIter(range(10), total=20, verbose=3, start=0, file=file,
                       freq=5, show_rate=False, show_eta=False,
-                      show_total=False, time_thresh=0):
+                      show_total=False, time_thresh=0, mode='legacy'):
         pass
     file.seek(0)
     want = ['0.00%  0/20...', '25.00%  5/20...', '50.00% 10/20...']
@@ -215,7 +215,7 @@ def test_unknown_total():
     iterable = (_ for _ in range(0, 10))
     file = StringIO()
     prog = ProgIter(iterable, desc='unknown seq', file=file,
-                    show_times=False, verbose=1)
+                    show_times=False, verbose=1, mode='legacy')
     for n in prog:
         pass
     file.seek(0)
@@ -230,7 +230,7 @@ def test_initial():
     Make sure a question mark is printed if the total is unknown
     """
     file = StringIO()
-    prog = ProgIter(initial=9001, file=file, show_times=False, clearline=False)
+    prog = ProgIter(initial=9001, file=file, show_times=False, clearline=False, mode='legacy')
     message = prog.format_message_parts()[1]
     assert message == ' 9001/?... '
 
@@ -243,13 +243,13 @@ def test_clearline():
     """
     file = StringIO()
     # Clearline=False version should simply have a newline at the end.
-    prog = ProgIter(file=file, show_times=False, clearline=False)
+    prog = ProgIter(file=file, show_times=False, clearline=False, mode='legacy')
     before, message, after = prog.format_message_parts()
     assert before == ''
     assert message.strip(' ') == '0/?...'
     # Clearline=True version should carrage return at the begining and have no
     # newline at the end.
-    prog = ProgIter(file=file, show_times=False, clearline=True)
+    prog = ProgIter(file=file, show_times=False, clearline=True, mode='legacy')
     before, message, after = prog.format_message_parts()
     assert before == '\r'
     assert message.strip(' ') == '0/?...'
@@ -530,7 +530,7 @@ def test_standalone_display():
 
     N = 20
     prog = ProgIter(range(N), timer=fake_timer, time_thresh=time_thresh,
-                    homogeneous=True, stream=fake_stream, clearline=True)
+                    homogeneous=True, stream=fake_stream, clearline=True, mode='legacy')
 
     prog.begin()
 
@@ -574,7 +574,7 @@ def test_no_percent():
     N = 20
     prog = ProgIter(range(N), timer=fake_timer, time_thresh=time_thresh,
                     show_percent=False, homogeneous=True, stream=fake_stream,
-                    clearline=True)
+                    clearline=True, mode='legacy')
 
     prog.begin()
 
@@ -616,7 +616,7 @@ def test_clearline_padding():
     fake_stream = FakeStream(verbose=1)
     prog = ProgIter(range(20), time_thresh=99999999,
                     show_percent=False, homogeneous=True, stream=fake_stream,
-                    clearline=True)
+                    clearline=True, mode='legacy')
     prog.start()
     prog.display_message()
     msg1_len = prog._prev_msg_len
@@ -659,7 +659,7 @@ def test_extra_callback():
 
     N = 20
     prog = ProgIter(range(N), timer=fake_timer, time_thresh=time_thresh,
-                    homogeneous=True, stream=fake_stream, clearline=True)
+                    homogeneous=True, stream=fake_stream, clearline=True, mode='legacy')
     prog.set_extra(build_extra)
 
     prog.begin()

@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 
 
 def requested_mode(mode: str | None) -> str | None:
-    """None preserves the historical default unless the environment opts in."""
+    """Normalize explicit/environment selection; leave the default to the caller."""
     if mode is None:
         mode = os.environ.get('PROGITER_MODE')
     if mode is None:
@@ -23,13 +23,13 @@ def requested_mode(mode: str | None) -> str | None:
 
 
 def resolve_mode(mode: str | None, stream: Any) -> str:
-    if mode == 'auto':
+    if mode is None or mode == 'auto':
         try:
             tty = bool(stream.isatty())
         except Exception:
             tty = False
         return 'terminal' if tty and os.environ.get('TERM') != 'dumb' else 'log'
-    return mode or 'legacy'
+    return mode
 
 
 def globally_disabled() -> bool:

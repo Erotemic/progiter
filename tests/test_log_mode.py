@@ -202,11 +202,14 @@ def test_ascii_stream():
     assert not stream.closed
 
 
-def test_auto_mode_and_legacy_default(monkeypatch):
+def test_auto_mode_default_and_legacy_opt_in(monkeypatch):
     class Tty(StringIO):
         def isatty(self):
             return True
-    assert ProgIter(stream=StringIO()).mode == 'legacy'
+    monkeypatch.delenv('PROGITER_MODE', raising=False)
+    monkeypatch.delenv('TERM', raising=False)
+    assert ProgIter(stream=StringIO()).mode == 'log'
+    assert ProgIter(stream=Tty()).mode == 'terminal'
     assert ProgIter(stream=StringIO(), mode='auto').mode == 'log'
     assert ProgIter(stream=Tty(), mode='auto').mode == 'terminal'
     monkeypatch.setenv('TERM', 'dumb')

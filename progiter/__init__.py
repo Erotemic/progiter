@@ -3,7 +3,8 @@
 Use ProgIter for a loop or manual updates; ProgressManager coordinates
 multiple tasks and optional Rich presentation. Use mode='log' for sparse
 append-only captured output, mode='jsonl' for structured events, and
-snapshot() for immutable observations. The default format is unchanged.
+snapshot() for immutable observations. By default use stream-aware terminal
+or append-only log output; mode='legacy' preserves the old format.
 
 Run ``python -m progiter --examples`` for the installed guide, or see
 https://progiter.readthedocs.io/en/latest/ for full documentation.

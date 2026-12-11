@@ -147,8 +147,9 @@ finishes on exhaustion, so a manager context is not needed. A manager scope
 is useful to finalize multiple unfinished tasks together on exit or failure.
 Use mode='rich' for optional Rich presentation; mode='auto' selects the
 plain terminal/log policy rather than choosing Rich based on installation.
-Without an explicit mode or environment override, the historical automatic
-backend selection remains unchanged. Keep tasks owner-driven; see
+Omitting mode, backend and auto_policy selects plain auto presentation.
+Explicit legacy backend/auto_policy selectors retain their historical meaning
+when no mode or environment override is supplied. Keep tasks owner-driven; see
 collect_updates() below for a thread-safe reporting counter.
 
 Silent measurement versus disabling
@@ -179,9 +180,11 @@ Output and environment
 ----------------------
 
 Use mode='log' for captured logs, CI, and coding agents, including under a PTY.
-mode='auto' selects terminal on interactive streams (unless TERM=dumb), log
+The default mode='auto' selects terminal on interactive streams (unless TERM=dumb), log
 otherwise. mode='terminal' provides a width-aware single-line display;
-mode='legacy' is the historical default and keeps the old formatting. mode='jsonl' emits versioned JSON objects, one per
+mode='legacy' keeps the old formatting. Use it if you depend on legacy
+format_message hooks, redraws, or verbose=3 output. mode='jsonl' emits
+versioned JSON objects, one per
 line, with the same sparse policy as log. mode='silent' keeps measurement
 and callbacks without output. mode='rich' is available on ProgressManager
 only, requires Rich, and is not a portable environment setting for scripts

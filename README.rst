@@ -16,7 +16,7 @@ multiple tasks, async sources, concurrent work, and captured logs.
 
 Install with ``pip install progiter``. ProgIter does not start a background
 thread; the optional Rich manager backend provides live presentation when
-requested or selected by the historical automatic backend policy.
+explicitly requested (the old backend selectors remain available).
 
 The core works without a compiler. Optional native acceleration is loaded
 only for eligible synchronous runs. Set ``PROGITER_DISABLE_NATIVE=1`` to
@@ -48,7 +48,8 @@ capability, or force log mode even under a pseudo-terminal:
     PROGITER_MODE=log PROGITER_MIN_INTERVAL=10 PROGITER_MAX_INTERVAL=60 python my_script.py
     PROGITER_DISABLE=1 python my_script.py
 
-The historical format remains the default. Intervals are in seconds and are
+Stream-aware ``auto`` is the default; use ``mode='legacy'`` to restore
+the historical format. Intervals are in seconds and are
 not wall-clock guarantees: synchronous progress observes work only when code
 returns to it. Explicit refresh bypasses automatic log throttling. The default
 output is stdout; use ``stream=sys.stderr`` for scripts whose stdout is data.
@@ -103,13 +104,13 @@ Multiple tasks and silent measurement
 All measuring backends share the same counting and lifecycle. Use
 ``mode='silent'`` to keep measurements without output, or ``enabled=False``
 for non-measuring pass-through. For optional Rich output, install Rich and
-use ``ProgressManager(mode='rich')``. Explicit ``mode='auto'`` selects the
+use ``ProgressManager(mode='rich')``. The default ``mode='auto'`` selects the
 plain terminal or log renderer. Historical backend options remain supported.
 The dependency-free terminal renderer adapts to the output stream's width,
 shows a compact progress bar, readable durations and rates, and explicit final
 outcomes. Use ``unit='byte'`` for IEC byte display and ``ncols=80`` for a fixed
 width; snapshots still contain the original counts. ``mode='legacy'`` preserves
-the historical format. The default selection has not changed in this milestone.
+the historical format. See the `3.0 migration guide <https://github.com/Erotemic/progiter/blob/main/docs/migration.md>`_ for output-policy changes.
 
 Async and executor integration
 ------------------------------

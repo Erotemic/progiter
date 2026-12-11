@@ -32,15 +32,11 @@ reports are in the [development archive](archive/progiter-3-development/README.m
 
 ### M12: Public API and default-policy freeze
 
-Decide and test the proposed 3.0 default change to stream-aware `auto`, with
-append-only log output on non-TTY streams and a width-aware terminal on TTYs.
-Resolve the compatibility of explicit legacy formatting options, explicit
-backend/auto_policy arguments, environment precedence, and Rich opt-in before
-changing defaults. Keep stdout, aliases, context-free iteration, and documented
-cleanup guarantees unless a separately justified migration is agreed. Audit
-public typing (including generic/async use) and downstream subclass behavior.
-Provide a migration guide for every intentional incompatibility. Do not bump
-versions or change the default native alias as a side effect of M11.
+Implemented stream-aware `auto` for omitted selectors, with plain auto for
+`ProgressManager()` and deliberate legacy backend selectors preserved. See
+[migration](../migration.md) for compatibility and precedence. Freeze the
+public surface for 3.0; static-checker, downstream compatibility and CI
+verification remain release gates. No version bump or native alias change.
 
 ### M13: Native distribution
 

@@ -17,6 +17,7 @@ class Clock:
 
 
 def make(clock, **kw):
+    kw.setdefault('mode', 'legacy')  # Observe scheduler emissions without sparse throttling.
     return ProgIter(timer=clock, stream=StringIO(), **kw)
 
 

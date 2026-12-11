@@ -15,7 +15,7 @@ class Clock:
 
 
 def make(**kw):
-    defaults = dict(stream=StringIO(), timer=Clock(), clearline=False)
+    defaults = dict(stream=StringIO(), timer=Clock(), clearline=False, mode='legacy')
     defaults.update(kw)
     return ProgIter(**defaults)
 
